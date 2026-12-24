@@ -1,175 +1,71 @@
 package com.devpulsex.service;
 
-import java.util.Optional;
+import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 
+import com.devpulsex.config.CacheConfig;
 import com.devpulsex.dto.github.GithubInsightsResponse;
-import com.devpulsex.exception.GitHubRateLimitException;
+import com.devpulsex.exception.GitHubNotLinkedException;
+import com.devpulsex.exception.GitHubUnavailableException;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * Wrapper service that provides resilient GitHub data fetching with cache fallback.
- * 
- * This service wraps the GitHubService and provides:
- * - Automatic fallback to cached data on API failures
- * - Rate limit detection and handling
- * - Graceful degradation
+ * Serves GitHub data through outages and rate limits.
+ *
+ * GitHubService caches fresh results for five minutes. Each success is also kept here
+ * for a day, so a later failure returns the last good result, marked as stale.
+ * With no earlier result the request fails: we never report made-up zeros.
  */
 @Service
 public class ResilientGitHubService {
-    
+
     private static final Logger log = LoggerFactory.getLogger(ResilientGitHubService.class);
-    
+
+    /** A result, and whether it is an older one served because GitHub is unavailable. */
+    public record Result<T>(T data, boolean stale) {}
+
     private final GitHubService gitHubService;
-    private final CacheManager cacheManager;
-    
+    private final Cache lastGood;
+
     public ResilientGitHubService(GitHubService gitHubService, CacheManager cacheManager) {
         this.gitHubService = gitHubService;
-        this.cacheManager = cacheManager;
+        this.lastGood = cacheManager.getCache(CacheConfig.GITHUB_LAST_GOOD);
     }
-    
-    /**
-     * Fetch GitHub insights with automatic fallback to cache on failure.
-     * 
-     * Flow:
-     * 1. Try to fetch fresh data from GitHub API
-     * 2. If rate limited or API fails, return cached data
-     * 3. If no cached data, return empty response
-     * 
-     * @param username GitHub username
-     * @param accessToken GitHub access token
-     * @return GitHub insights (fresh or cached)
-     */
-    public GithubInsightsResponse fetchInsightsWithFallback(String username, String accessToken) {
-        try {
-            // Try to fetch fresh data
-            return gitHubService.fetchInsights(username, accessToken);
-            
-        } catch (GitHubRateLimitException e) {
-            log.warn("GitHub rate limit exceeded");
-            
-            // Fallback to cached data
-            return getCachedInsights(username)
-                    .orElseGet(() -> createEmptyInsights(username, "Rate limit exceeded"));
-                    
-        } catch (Exception e) {
-            log.error("GitHub insights fallback engaged");
-            
-            // Fallback to cached data on any error
-            return getCachedInsights(username)
-                    .orElseGet(() -> createEmptyInsights(username, "API error"));
-        }
+
+    public Result<GithubInsightsResponse> fetchInsightsWithFallback(String username, String accessToken) {
+        return withFallback("insights:" + username, GithubInsightsResponse.class,
+                () -> gitHubService.fetchInsights(username, accessToken));
     }
-    
-    /**
-     * Fetch GitHub repositories with automatic fallback to cache.
-     * 
-     * @param accessToken GitHub access token
-     * @return Repositories (fresh or cached)
-     */
-    public JsonNode fetchRepositoriesWithFallback(String accessToken) {
-        try {
-            // Try to fetch fresh data
-            return gitHubService.fetchRepositories(accessToken);
-            
-        } catch (GitHubRateLimitException e) {
-            log.warn("GitHub repositories rate limit exceeded");
-            
-            // Fallback to cached data
-            return getCachedRepositories(accessToken)
-                    .orElse(null);
-                    
-        } catch (Exception e) {
-            log.error("GitHub repositories fallback engaged");
-            
-            // Fallback to cached data
-            return getCachedRepositories(accessToken)
-                    .orElse(null);
-        }
+
+    public Result<JsonNode> fetchRepositoriesWithFallback(String username, String accessToken) {
+        return withFallback("repositories:" + username, JsonNode.class,
+                () -> gitHubService.fetchRepositories(username, accessToken));
     }
-    
-    /**
-     * Get cached GitHub insights if available.
-     * 
-     * @param username GitHub username (cache key)
-     * @return Optional containing cached insights
-     */
-    @SuppressWarnings("null")
-    private Optional<GithubInsightsResponse> getCachedInsights(String username) {
+
+    private <T> Result<T> withFallback(String key, Class<T> type, Supplier<T> fetch) {
         try {
-            Cache cache = cacheManager.getCache("githubInsights");
-            if (cache != null) {
-                Cache.ValueWrapper wrapper = cache.get(username);
-                if (wrapper != null) {
-                    GithubInsightsResponse cached = (GithubInsightsResponse) wrapper.get();
-                    log.info("Returning cached GitHub insights");
-                    return Optional.ofNullable(cached);
-                }
+            T fresh = fetch.get();
+            lastGood.put(key, fresh);
+            return new Result<>(fresh, false);
+        } catch (WebClientResponseException.Unauthorized e) {
+            // The user revoked access, so showing older data would be wrong too.
+            lastGood.evict(key);
+            log.warn("GitHub rejected the stored token");
+            throw new GitHubNotLinkedException();
+        } catch (RuntimeException e) {
+            T previous = lastGood.get(key, type);
+            log.warn("GitHub fetch failed ({}), {}", e.getClass().getSimpleName(),
+                    previous != null ? "serving last good result" : "no earlier result to serve");
+            if (previous == null) {
+                throw new GitHubUnavailableException(e);
             }
-        } catch (Exception e) {
-            log.error("Cached GitHub insights retrieval failed");
+            return new Result<>(previous, true);
         }
-        
-        return Optional.empty();
-    }
-    
-    /**
-     * Get cached repositories if available.
-     * 
-     * @param accessToken Access token (used for cache key hash)
-     * @return Optional containing cached repositories
-     */
-    private Optional<JsonNode> getCachedRepositories(String accessToken) {
-        try {
-            Cache cache = cacheManager.getCache("githubRepositories");
-            if (cache != null) {
-                // Use same cache key strategy as @Cacheable
-                Integer cacheKey = accessToken.hashCode();
-                Cache.ValueWrapper wrapper = cache.get(cacheKey);
-                if (wrapper != null) {
-                    JsonNode cached = (JsonNode) wrapper.get();
-                    log.info("Returning cached GitHub repositories");
-                    return Optional.ofNullable(cached);
-                }
-            }
-        } catch (Exception e) {
-            log.error("Cached GitHub repositories retrieval failed");
-        }
-        
-        return Optional.empty();
-    }
-    
-    /**
-     * Create empty insights response for fallback scenarios.
-     * 
-     * @param username GitHub username
-     * @param reason Reason for empty response
-     * @return Empty insights response
-     */
-    private GithubInsightsResponse createEmptyInsights(String username, String reason) {
-        log.warn("Creating empty GitHub insights response");
-        
-        return GithubInsightsResponse.builder()
-                .username(username)
-                .repoCount(0)
-                .totalPullRequests(0)
-                .recentCommits(0)
-                .totalIssues(0)
-                .openIssues(0)
-                .closedIssues(0)
-                .totalStars(0)
-                .followers(0)
-                .following(0)
-                .publicGists(0)
-                .recentPRs(0)
-                .recentIssues(0)
-                .mostActiveRepo("")
-                .profileUrl("https://github.com/" + username)
-                .build();
     }
 }

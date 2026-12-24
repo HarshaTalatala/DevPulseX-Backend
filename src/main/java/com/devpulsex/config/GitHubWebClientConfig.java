@@ -32,6 +32,8 @@ public class GitHubWebClientConfig {
     public WebClient githubWebClient() {
         return WebClient.builder()
                 .defaultHeader(org.springframework.http.HttpHeaders.USER_AGENT, "DevPulseX-Application")
+                // 100 repositories or events exceed the 256 KB default.
+                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(8 * 1024 * 1024))
                 .filter(rateLimitFilter())
                 .filter(logRequest())
                 .filter(logResponse())
@@ -41,33 +43,33 @@ public class GitHubWebClientConfig {
     /**
      * Filter to detect and handle GitHub API rate limits.
      * 
-     * GitHub returns HTTP 403 with specific headers when rate limited:
+     * GitHub returns HTTP 403 or 429 with specific headers when rate limited:
      * - X-RateLimit-Remaining: Number of requests remaining
      * - X-RateLimit-Reset: Unix timestamp when limit resets
      */
     private ExchangeFilterFunction rateLimitFilter() {
         return ExchangeFilterFunction.ofResponseProcessor(response -> {
-            // Check for rate limit status
-            if (response.statusCode() == HttpStatus.FORBIDDEN) {
+            if (response.statusCode() == HttpStatus.FORBIDDEN || response.statusCode() == HttpStatus.TOO_MANY_REQUESTS) {
                 return response.bodyToMono(String.class)
+                        .defaultIfEmpty("")
                         .flatMap(body -> {
-                            // Extract rate limit headers
-                            int remaining = parseIntHeader(response, "X-RateLimit-Remaining", 0);
+                            int remaining = parseIntHeader(response, "X-RateLimit-Remaining", -1);
                             long resetTime = parseLongHeader(response, "X-RateLimit-Reset", 0L);
-                            
-                            // Check if it's a rate limit error
-                            if (remaining == 0 || body.contains("rate limit exceeded")) {
+
+                            // Secondary limits leave requests remaining but say so in the body.
+                            if (response.statusCode() == HttpStatus.TOO_MANY_REQUESTS
+                                    || remaining == 0
+                                    || body.toLowerCase().contains("rate limit")) {
                                 log.error("GitHub API rate limit exceeded");
-                                
                                 return Mono.error(new GitHubRateLimitException(
                                         "GitHub API rate limit exceeded",
                                         remaining,
                                         resetTime
                                 ));
                             }
-                            
-                            // Not a rate limit error, return original response
-                            return Mono.just(response);
+
+                            // The body was consumed above, so put it back for the caller.
+                            return Mono.just(response.mutate().body(body).build());
                         });
             }
             
