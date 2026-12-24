@@ -9,6 +9,7 @@ import com.devpulsex.repository.DeploymentRepository;
 import com.devpulsex.repository.ProjectRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -17,6 +18,8 @@ import java.util.List;
 @Service
 public class DeploymentService {
     private static final Logger log = LoggerFactory.getLogger(DeploymentService.class);
+
+    private static final int MAX_LISTED = 500;
 
     private final DeploymentRepository deploymentRepository;
     private final ProjectRepository projectRepository;
@@ -29,9 +32,10 @@ public class DeploymentService {
         this.authorizationScopeService = authorizationScopeService;
     }
 
+    /** The newest deployments in visible projects. */
     public List<DeploymentDto> getAll() {
-        return deploymentRepository.findAll().stream()
-                .filter(deployment -> deployment.getProject() != null && authorizationScopeService.hasProjectAccess(deployment.getProject()))
+        return deploymentRepository.findByProject_IdInOrderByTimestampDescIdDesc(
+                authorizationScopeService.visibleProjectIds(), Limit.of(MAX_LISTED)).stream()
                 .map(this::toDto)
                 .toList();
     }

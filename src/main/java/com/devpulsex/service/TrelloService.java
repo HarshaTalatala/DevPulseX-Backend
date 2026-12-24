@@ -31,13 +31,16 @@ public class TrelloService {
     private final ProjectRepository projectRepository;
     private final UserRepository userRepository;
     private final TrelloTokenEncryptor tokenEncryptor;
+    private final AuthorizationScopeService authorizationScopeService;
 
     public TrelloService(TrelloClient trelloClient, ProjectRepository projectRepository,
-                         UserRepository userRepository, TrelloTokenEncryptor tokenEncryptor) {
+                         UserRepository userRepository, TrelloTokenEncryptor tokenEncryptor,
+                         AuthorizationScopeService authorizationScopeService) {
         this.trelloClient = trelloClient;
         this.projectRepository = projectRepository;
         this.userRepository = userRepository;
         this.tokenEncryptor = tokenEncryptor;
+        this.authorizationScopeService = authorizationScopeService;
     }
 
     public JsonNode getUserBoards(Authentication authentication) {
@@ -107,8 +110,9 @@ public class TrelloService {
     public TaskStatus mapListNameToStatus(String listName) {
         if (listName == null) return TaskStatus.TODO;
         String ln = listName.toLowerCase();
-        if (ln.contains("done") || ln.contains("complete") || ln.matches(".*\\bdone\\b.*")) return TaskStatus.DONE;
-        if (ln.contains("doing") || ln.contains("progress") || ln.contains("review")) return TaskStatus.IN_PROGRESS;
+        if (ln.contains("done") || ln.contains("complete")) return TaskStatus.DONE;
+        if (ln.contains("review")) return TaskStatus.REVIEW;
+        if (ln.contains("doing") || ln.contains("progress")) return TaskStatus.IN_PROGRESS;
         if (ln.contains("block")) return TaskStatus.BLOCKED;
         return TaskStatus.TODO;
     }
@@ -163,6 +167,7 @@ public class TrelloService {
     public Map<String, Object> getTrelloDashboardForProject(Long projectId, Authentication authentication) {
         Project project = projectRepository.findById(projectId)
                 .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + projectId));
+        authorizationScopeService.requireProjectAccess(project);
         if (project.getTrelloBoardId() == null || project.getTrelloBoardId().isBlank()) {
             throw new IllegalArgumentException("Project has no trelloBoardId configured");
         }
@@ -182,7 +187,7 @@ public class TrelloService {
                 });
         if (user.getTrelloAccessToken() == null || user.getTrelloAccessToken().isBlank()) {
             log.warn("Trello token missing for user");
-            throw new IllegalStateException("Authentication failed");
+            throw new IllegalArgumentException("Trello token missing. Please re-link your Trello account.");
         }
         try {
             String decrypted = tokenEncryptor.decrypt(user.getTrelloAccessToken());
@@ -190,7 +195,7 @@ public class TrelloService {
             return decrypted;
         } catch (Exception e) {
             log.error("Trello token decrypt failed");
-            throw new IllegalStateException("Authentication failed", e);
+            throw new IllegalArgumentException("Trello token cannot be read. Please re-link your Trello account.", e);
         }
     }
 }

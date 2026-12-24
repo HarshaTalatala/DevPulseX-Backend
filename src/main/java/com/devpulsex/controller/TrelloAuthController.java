@@ -85,6 +85,9 @@ public class TrelloAuthController {
                 profile = toProfile(profileNode);
             } catch (Exception ex) {
                 log.warn("Trello profile fetch failed");
+                if (ex.getMessage() != null && ex.getMessage().contains("authentication failed")) {
+                    return ResponseEntity.badRequest().build(); // Trello rejected the token itself
+                }
                 // Don't fail - we can link without fetching profile if API is unreachable
                 // This is important for production where backend may not have direct Trello API access
                 profile = null;

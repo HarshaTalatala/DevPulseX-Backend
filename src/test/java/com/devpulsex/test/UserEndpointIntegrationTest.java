@@ -15,11 +15,11 @@ public class UserEndpointIntegrationTest extends BaseIntegrationTest {
     private UserRepository userRepository;
 
     @Test
-    void getUsers_withoutAuth_shouldReturn403() throws Exception {
+    void getUsers_withoutAuth_shouldReturn401() throws Exception {
         mockMvc.perform(get("/api/users")
                         .accept(MediaType.APPLICATION_JSON))
                 .andDo(print())
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

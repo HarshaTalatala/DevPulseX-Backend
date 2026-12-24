@@ -21,6 +21,10 @@ public interface UserRepository extends JpaRepository<User, Long> {
     
     Optional<User> findByTrelloId(String trelloId);
 
+    @Query("select u from User u where u.id = :userId or exists (select 1 from Team t join t.members a join t.members b "
+            + "where a.id = :userId and b.id = u.id) order by u.id")
+    List<User> findVisibleTo(Long userId);
+
     @Query("select new com.devpulsex.repository.UserRepository$UserRef(u.id, u.name, u.email) from User u order by u.id")
     List<UserRef> findAllRefs();
 

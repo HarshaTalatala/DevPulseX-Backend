@@ -1,5 +1,7 @@
 package com.devpulsex.service;
 
+import java.util.List;
+
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -11,6 +13,7 @@ import com.devpulsex.model.Role;
 import com.devpulsex.model.Team;
 import com.devpulsex.model.User;
 import com.devpulsex.repository.ProjectRepository;
+import com.devpulsex.repository.ProjectRepository.ProjectRef;
 import com.devpulsex.repository.TeamRepository;
 import com.devpulsex.repository.UserRepository;
 
@@ -40,6 +43,14 @@ public class AuthorizationScopeService {
 
     public boolean isAdmin(User user) {
         return user.getRole() != null && user.getRole().name().equals("ADMIN");
+    }
+
+    public List<Long> visibleProjectIds() {
+        User user = getCurrentUser();
+        List<ProjectRef> refs = isAdmin(user)
+                ? projectRepository.findAllRefs()
+                : projectRepository.findRefsVisibleTo(user.getId());
+        return refs.stream().map(ProjectRef::id).toList();
     }
 
     public boolean hasTeamAccess(Team team) {

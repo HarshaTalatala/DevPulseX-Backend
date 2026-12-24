@@ -35,8 +35,7 @@ public class TaskService {
     }
 
     public List<TaskDto> getAll() {
-        return taskRepository.findAll().stream()
-                .filter(task -> task.getProject() != null && authorizationScopeService.hasProjectAccess(task.getProject()))
+        return taskRepository.findByProject_IdInOrderById(authorizationScopeService.visibleProjectIds()).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -91,13 +90,8 @@ public class TaskService {
             log.debug("Task {} already in status {}", taskId, newStatus);
             return toDto(task);
         }
-        boolean allowed = false;
-        if (current == TaskStatus.TODO && newStatus == TaskStatus.IN_PROGRESS) allowed = true;
-        if (current == TaskStatus.IN_PROGRESS && (newStatus == TaskStatus.REVIEW || newStatus == TaskStatus.DONE)) allowed = true;
-        if (current == TaskStatus.REVIEW && newStatus == TaskStatus.DONE) allowed = true;
-        if (current == TaskStatus.BLOCKED && newStatus == TaskStatus.TODO) allowed = true; // unblock
-        if (!allowed) {
-            throw new IllegalArgumentException("Invalid task status transition: " + current + " -> " + newStatus);
+        if (!current.canMoveTo(newStatus)) {
+            throw new IllegalArgumentException("Task cannot move from " + current.label() + " to " + newStatus.label());
         }
         task.setStatus(newStatus);
         Task saved = taskRepository.save(task);

@@ -1,11 +1,13 @@
 package com.devpulsex.controller;
 
 import com.devpulsex.dto.task.TaskDto;
+import com.devpulsex.exception.ResourceNotFoundException;
 import com.devpulsex.model.Project;
 import com.devpulsex.model.Task;
 import com.devpulsex.model.TaskStatus;
 import com.devpulsex.repository.ProjectRepository;
 import com.devpulsex.repository.TaskRepository;
+import com.devpulsex.service.AuthorizationScopeService;
 import com.devpulsex.service.TaskService;
 import com.devpulsex.service.TrelloService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -29,15 +31,18 @@ public class TrelloSyncController {
     private final ProjectRepository projectRepository;
     private final TaskService taskService;
     private final TaskRepository taskRepository;
+    private final AuthorizationScopeService authorizationScopeService;
 
     public TrelloSyncController(TrelloService trelloService,
                                 ProjectRepository projectRepository,
                                 TaskService taskService,
-                                TaskRepository taskRepository) {
+                                TaskRepository taskRepository,
+                                AuthorizationScopeService authorizationScopeService) {
         this.trelloService = trelloService;
         this.projectRepository = projectRepository;
         this.taskService = taskService;
         this.taskRepository = taskRepository;
+        this.authorizationScopeService = authorizationScopeService;
     }
 
     @PostMapping("/project/{projectId}/sync-tasks")
@@ -45,7 +50,9 @@ public class TrelloSyncController {
     @Operation(summary = "Sync Trello cards into DevPulseX tasks (admin/manager only)")
     @SuppressWarnings("null")
     public Map<String, Object> syncTasks(@PathVariable Long projectId, Authentication authentication) {
-        Project project = projectRepository.findById(projectId).orElseThrow();
+        Project project = projectRepository.findById(projectId)
+                .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + projectId));
+        authorizationScopeService.requireProjectAccess(project);
         String boardId = project.getTrelloBoardId();
         if (boardId == null || boardId.isBlank()) {
             throw new IllegalArgumentException("Project has no trelloBoardId configured");
@@ -67,8 +74,8 @@ public class TrelloSyncController {
                 if (cards != null && cards.isArray()) {
                     for (JsonNode c : cards) {
                         TaskDto dto = TaskDto.builder()
-                                .title(c.path("name").asText())
-                                .description(c.path("desc").asText(null))
+                                .title(truncate(c.path("name").asText(), 255))
+                                .description(truncate(c.path("desc").asText(null), 2000))
                                 .projectId(projectId)
                                 .status(inferred)
                                 .build();
@@ -89,6 +96,11 @@ public class TrelloSyncController {
         result.put("updated", updated);
         result.put("ignored", ignored);
         return result;
+    }
+
+    /** Trello allows longer text than the task columns. */
+    private static String truncate(String text, int max) {
+        return text == null || text.length() <= max ? text : text.substring(0, max);
     }
 
     private String taskKey(String title, String description) {

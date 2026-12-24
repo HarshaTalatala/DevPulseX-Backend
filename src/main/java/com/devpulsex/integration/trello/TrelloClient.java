@@ -10,6 +10,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -43,13 +44,16 @@ public class TrelloClient {
     private Instant windowStart = Instant.now();
 
     public TrelloClient() {
-        this.restTemplate = new RestTemplate();
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(5_000);
+        requestFactory.setReadTimeout(15_000);
+        this.restTemplate = new RestTemplate(requestFactory);
         this.objectMapper = new ObjectMapper();
     }
 
     public JsonNode getBoards(String token) { return performGetJson("/members/me/boards", token); }
-    public JsonNode getLists(String boardId, String token) { return performGetJson("/boards/" + boardId + "/lists", token); }
-    public JsonNode getCards(String listId, String token) { return performGetJson("/lists/" + listId + "/cards", token); }
+    public JsonNode getLists(String boardId, String token) { return performGetJson("/boards/" + requireId(boardId) + "/lists", token); }
+    public JsonNode getCards(String listId, String token) { return performGetJson("/lists/" + requireId(listId) + "/cards", token); }
 
     public JsonNode getMemberProfile(String token) { return performGetJson("/members/me", token); }
 
@@ -67,6 +71,14 @@ public class TrelloClient {
             }
             throw ex;
         }
+    }
+
+    /** Ids go into the URL path, so anything but a plain Trello id is refused. */
+    private static String requireId(String id) {
+        if (id == null || !id.matches("[A-Za-z0-9]+")) {
+            throw new IllegalArgumentException("Invalid Trello id");
+        }
+        return id;
     }
 
     private void sleepForRetry(long millis) {

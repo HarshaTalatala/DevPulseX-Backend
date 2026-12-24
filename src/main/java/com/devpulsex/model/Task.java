@@ -23,10 +23,10 @@ public class Task {
     @Column(length = 2000)
     private String description;
 
-    @ManyToOne(optional = false)
+    @ManyToOne(optional = false, fetch = FetchType.LAZY)
     private Project project;
 
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     private User assignedUser;
 
     @Enumerated(EnumType.STRING)

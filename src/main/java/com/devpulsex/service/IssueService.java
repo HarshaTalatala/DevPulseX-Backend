@@ -34,8 +34,7 @@ public class IssueService {
     }
 
     public List<IssueDto> getAll() {
-        return issueRepository.findAll().stream()
-                .filter(issue -> issue.getProject() != null && authorizationScopeService.hasProjectAccess(issue.getProject()))
+        return issueRepository.findByProject_IdInOrderById(authorizationScopeService.visibleProjectIds()).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -78,14 +77,8 @@ public class IssueService {
             log.debug("Issue {} already in status {}", id, newStatus);
             return toDto(issue);
         }
-        boolean allowed = false;
-        // Allowed transitions: OPEN -> IN_PROGRESS, IN_PROGRESS -> CLOSED, RESOLVED -> CLOSED
-        if (current == IssueStatus.OPEN && newStatus == IssueStatus.IN_PROGRESS) allowed = true;
-        if (current == IssueStatus.IN_PROGRESS && newStatus == IssueStatus.CLOSED) allowed = true;
-        if (current == IssueStatus.RESOLVED && newStatus == IssueStatus.CLOSED) allowed = true;
-        // Soft allow: OPEN -> CLOSED not allowed directly to enforce workflow
-        if (!allowed) {
-            throw new IllegalArgumentException("Invalid issue status transition: " + current + " -> " + newStatus);
+        if (!current.canMoveTo(newStatus)) {
+            throw new IllegalArgumentException("Issue cannot move from " + current.label() + " to " + newStatus.label());
         }
         issue.setStatus(newStatus);
         Issue saved = issueRepository.save(issue);

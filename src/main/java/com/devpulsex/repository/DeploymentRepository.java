@@ -2,6 +2,7 @@ package com.devpulsex.repository;
 
 import com.devpulsex.model.Deployment;
 import com.devpulsex.model.DeploymentStatus;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 
@@ -10,6 +11,8 @@ import java.util.Collection;
 import java.util.List;
 
 public interface DeploymentRepository extends JpaRepository<Deployment, Long> {
+    List<Deployment> findByProject_IdInOrderByTimestampDescIdDesc(Collection<Long> projectIds, Limit limit);
+
     record DeploymentCount(Long projectId, DeploymentStatus status, Long total) {}
 
     record LatestDeployment(Long projectId, DeploymentStatus status, Instant timestamp) {}

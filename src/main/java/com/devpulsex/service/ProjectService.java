@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.stereotype.Service;
 
 import com.devpulsex.dto.project.ProjectDto;
+import com.devpulsex.exception.ConflictException;
 import com.devpulsex.exception.ResourceNotFoundException;
 import com.devpulsex.model.Project;
 import com.devpulsex.model.Team;
@@ -25,8 +26,7 @@ public class ProjectService {
     }
 
     public List<ProjectDto> getAll() {
-        return projectRepository.findAll().stream()
-                .filter(authorizationScopeService::hasProjectAccess)
+        return projectRepository.findByIdInOrderById(authorizationScopeService.visibleProjectIds()).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -44,6 +44,7 @@ public class ProjectService {
         Team team = teamRepository.findById(dto.getTeamId())
                 .orElseThrow(() -> new ResourceNotFoundException("Team not found: " + dto.getTeamId()));
         authorizationScopeService.requireTeamAccess(team);
+        requireFreeName(dto.getName());
         Project p = Project.builder().name(dto.getName()).team(team).trelloBoardId(dto.getTrelloBoardId()).build();
         return toDto(projectRepository.save(p));
     }
@@ -53,6 +54,9 @@ public class ProjectService {
         Project p = projectRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + id));
         authorizationScopeService.requireProjectAccess(p);
+        if (!p.getName().equals(dto.getName())) {
+            requireFreeName(dto.getName());
+        }
         p.setName(dto.getName());
         if (dto.getTeamId() != null) {
             Team team = teamRepository.findById(dto.getTeamId())
@@ -71,6 +75,12 @@ public class ProjectService {
                 .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + id));
         authorizationScopeService.requireProjectAccess(project);
         projectRepository.delete(project);
+    }
+
+    private void requireFreeName(String name) {
+        if (projectRepository.existsByName(name)) {
+            throw new ConflictException("A project with this name already exists");
+        }
     }
 
     private ProjectDto toDto(Project p) {
