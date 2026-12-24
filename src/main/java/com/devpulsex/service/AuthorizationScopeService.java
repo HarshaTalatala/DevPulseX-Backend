@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 
 import com.devpulsex.exception.ResourceNotFoundException;
 import com.devpulsex.model.Project;
+import com.devpulsex.model.Role;
 import com.devpulsex.model.Team;
 import com.devpulsex.model.User;
 import com.devpulsex.repository.ProjectRepository;
@@ -50,6 +51,22 @@ public class AuthorizationScopeService {
             return false;
         }
         return teamRepository.existsByIdAndMembers_Id(team.getId(), currentUser.getId());
+    }
+
+    /** Checks membership in the database, so it is safe on a detached team. */
+    public boolean isTeamMember(Team team, User user) {
+        return teamRepository.existsByIdAndMembers_Id(team.getId(), user.getId());
+    }
+
+    /** Admins and managers see everyone; developers see themselves and their teammates. */
+    public void requireUserAccess(Long userId) {
+        User currentUser = getCurrentUser();
+        if (isAdmin(currentUser) || currentUser.getRole() == Role.MANAGER || currentUser.getId().equals(userId)) {
+            return;
+        }
+        if (!teamRepository.shareTeam(currentUser.getId(), userId)) {
+            throw new AccessDeniedException("You do not have access to this user");
+        }
     }
 
     public boolean hasProjectAccess(Project project) {

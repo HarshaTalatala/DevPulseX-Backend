@@ -136,8 +136,7 @@ public class TaskService {
             return;
         }
 
-        boolean isMember = team.getMembers().stream().anyMatch(member -> member.getId().equals(user.getId()));
-        if (!isMember) {
+        if (!authorizationScopeService.isTeamMember(team, user)) {
             throw new IllegalArgumentException("Assigned user must be a member of the project's team");
         }
     }

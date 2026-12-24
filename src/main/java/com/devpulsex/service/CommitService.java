@@ -90,8 +90,7 @@ public class CommitService {
             return;
         }
 
-        boolean isMember = team.getMembers().stream().anyMatch(member -> member.getId().equals(user.getId()));
-        if (!isMember) {
+        if (!authorizationScopeService.isTeamMember(team, user)) {
             throw new IllegalArgumentException("Commit user must be a member of the project's team");
         }
     }

@@ -34,7 +34,7 @@ public class DashboardController {
     @Operation(summary = "Get project-level metrics")
     public List<ProjectMetricsDto> getProjectMetrics(Authentication authentication) {
         try {
-            List<ProjectMetricsDto> metrics = dashboardService.getAllProjectMetrics();
+            List<ProjectMetricsDto> metrics = dashboardService.getProjectMetrics();
             log.info("Project metrics fetch succeeded");
             return metrics;
         } catch (Exception e) {
@@ -48,7 +48,7 @@ public class DashboardController {
     @Operation(summary = "Get user-level metrics")
     public List<UserMetricsDto> getUserMetrics(Authentication authentication) {
         try {
-            List<UserMetricsDto> metrics = dashboardService.getAllUserMetrics();
+            List<UserMetricsDto> metrics = dashboardService.getUserMetrics();
             log.info("User metrics fetch succeeded");
             return metrics;
         } catch (Exception e) {

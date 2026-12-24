@@ -20,10 +20,13 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuthorizationScopeService authorizationScopeService;
 
-    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public UserService(UserRepository userRepository, PasswordEncoder passwordEncoder,
+            AuthorizationScopeService authorizationScopeService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.authorizationScopeService = authorizationScopeService;
     }
 
     public List<UserDto> getAll() {
@@ -32,6 +35,7 @@ public class UserService {
 
     @SuppressWarnings("null")
     public UserDto getById(Long id) {
+        authorizationScopeService.requireUserAccess(id);
         return userRepository.findById(id).map(this::toDto)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found: " + id));
     }
