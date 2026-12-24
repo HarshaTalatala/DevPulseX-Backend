@@ -2,16 +2,25 @@ package com.devpulsex.repository;
 
 import com.devpulsex.model.Project;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+
+import jakarta.persistence.LockModeType;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface ProjectRepository extends JpaRepository<Project, Long> {
     /** Just the columns the dashboard needs. */
     record ProjectRef(Long id, String name) {}
 
     List<Project> findByIdInOrderById(Collection<Long> ids);
+
+    /** Serializes webhook deliveries of one project, so duplicates cannot race each other. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Project p where p.id = :id")
+    Optional<Project> findByIdForUpdate(Long id);
 
     boolean existsByName(String name);
 

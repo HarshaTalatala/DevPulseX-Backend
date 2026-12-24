@@ -12,6 +12,11 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: update
+  sql:
+    init:
+      # Runs before Hibernate updates the schema, on every start; see the script.
+      mode: always
+      schema-locations: classpath:db/before-schema-update.sql
 
 server:
   port: ${SERVER_PORT:8080}

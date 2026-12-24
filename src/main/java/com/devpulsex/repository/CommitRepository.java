@@ -8,11 +8,22 @@ import org.springframework.data.jpa.repository.Query;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 public interface CommitRepository extends JpaRepository<Commit, Long> {
     List<Commit> findByProject_IdInOrderByTimestampDescIdDesc(Collection<Long> projectIds, Limit limit);
 
     record CommitCount(Long projectId, Long userId, Long total) {}
+
+    /** Rows are inserted in the order they reached the default branch, so ids give that order. */
+    record PushedCommit(Long projectId, Long id, String sha, Instant timestamp) {}
+
+    @Query("select new com.devpulsex.repository.CommitRepository$PushedCommit(c.project.id, c.id, c.sha, c.timestamp) "
+            + "from Commit c where c.project.id in :projectIds and c.sha is not null order by c.id")
+    List<PushedCommit> findPushed(Collection<Long> projectIds);
+
+    @Query("select c.sha from Commit c where c.project.id = :projectId and c.sha in :shas")
+    Set<String> findKnownShas(Long projectId, Collection<String> shas);
 
     record CommitTime(Long projectId, Instant timestamp) {}
 

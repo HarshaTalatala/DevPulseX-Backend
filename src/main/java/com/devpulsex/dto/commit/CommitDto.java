@@ -1,5 +1,6 @@
 package com.devpulsex.dto.commit;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -22,4 +23,10 @@ public class CommitDto {
     @NotBlank
     private String message;
     private Instant timestamp;
+
+    // Read-only: set for commits received from GitHub, whose userId can be null
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String sha;
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    private String authorName;
 }

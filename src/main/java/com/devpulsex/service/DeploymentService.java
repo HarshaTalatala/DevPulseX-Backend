@@ -112,6 +112,8 @@ public class DeploymentService {
                 .projectId(d.getProject() == null ? null : d.getProject().getId())
                 .status(d.getStatus())
                 .timestamp(d.getTimestamp())
+                .sha(d.getSha())
+                .environment(d.getEnvironment())
                 .build();
     }
 }

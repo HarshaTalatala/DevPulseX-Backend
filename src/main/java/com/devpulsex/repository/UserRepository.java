@@ -1,5 +1,6 @@
 package com.devpulsex.repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,6 +21,9 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByGoogleId(String googleId);
     
     Optional<User> findByTrelloId(String trelloId);
+
+    @Query("select u from User u join u.teams t where t.id = :teamId and lower(u.githubUsername) in :usernames")
+    List<User> findTeamMembersByGithubUsername(Long teamId, Collection<String> usernames);
 
     @Query("select u from User u where u.id = :userId or exists (select 1 from Team t join t.members a join t.members b "
             + "where a.id = :userId and b.id = u.id) order by u.id")

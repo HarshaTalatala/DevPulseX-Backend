@@ -11,7 +11,8 @@ import java.time.Instant;
 @AllArgsConstructor
 @Builder
 @Entity
-@Table(name = "deployments")
+@Table(name = "deployments", indexes = @Index(name = "ux_deployments_project_github_id",
+        columnList = "project_id, githubDeploymentId", unique = true))
 public class Deployment {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -26,4 +27,16 @@ public class Deployment {
 
     @Column(nullable = false)
     private Instant timestamp;
+
+    // The fields below are set only for deployments that arrived from GitHub.
+
+    private Long githubDeploymentId;
+
+    @Column(length = 64)
+    private String sha;
+
+    private String environment;
+
+    /** Null for deployments entered by hand, which count as production. */
+    private Boolean production;
 }

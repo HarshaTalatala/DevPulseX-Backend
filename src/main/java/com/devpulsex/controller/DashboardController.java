@@ -9,9 +9,11 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import com.devpulsex.dto.dashboard.DashboardDto;
+import com.devpulsex.dto.dashboard.DeliveryMetricsDto;
 import com.devpulsex.dto.dashboard.ProjectMetricsDto;
 import com.devpulsex.dto.dashboard.UserMetricsDto;
 import com.devpulsex.service.DashboardService;
+import com.devpulsex.service.DeliveryMetricsService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,9 +26,11 @@ public class DashboardController {
     private static final Logger log = LoggerFactory.getLogger(DashboardController.class);
 
     private final DashboardService dashboardService;
+    private final DeliveryMetricsService deliveryMetricsService;
 
-    public DashboardController(DashboardService dashboardService) {
+    public DashboardController(DashboardService dashboardService, DeliveryMetricsService deliveryMetricsService) {
         this.dashboardService = dashboardService;
+        this.deliveryMetricsService = deliveryMetricsService;
     }
 
     @GetMapping("/projects")
@@ -69,6 +73,13 @@ public class DashboardController {
             log.error("Dashboard summary fetch failed");
             throw e;
         }
+    }
+
+    @GetMapping("/delivery-metrics")
+    @Operation(summary = "Get DORA metrics for one project, or for all visible projects")
+    public DeliveryMetricsDto getDeliveryMetrics(@RequestParam(required = false) Long projectId,
+            @RequestParam(defaultValue = "30") int days) {
+        return deliveryMetricsService.getMetrics(projectId, days);
     }
 
     @GetMapping("/trello/{projectId}")

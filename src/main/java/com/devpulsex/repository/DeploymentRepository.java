@@ -9,11 +9,23 @@ import org.springframework.data.jpa.repository.Query;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface DeploymentRepository extends JpaRepository<Deployment, Long> {
     List<Deployment> findByProject_IdInOrderByTimestampDescIdDesc(Collection<Long> projectIds, Limit limit);
 
     record DeploymentCount(Long projectId, DeploymentStatus status, Long total) {}
+
+    record FinishedDeployment(Long projectId, String sha, DeploymentStatus status, Instant timestamp) {}
+
+    /** Production deployments that ended, oldest first. Hand-entered ones have no environment and count as production. */
+    @Query("select new com.devpulsex.repository.DeploymentRepository$FinishedDeployment(d.project.id, d.sha, d.status, d.timestamp) "
+            + "from Deployment d where d.project.id in :projectIds and (d.production is null or d.production = true) "
+            + "and d.status in (com.devpulsex.model.DeploymentStatus.SUCCESS, com.devpulsex.model.DeploymentStatus.FAILED) "
+            + "order by d.timestamp, d.id")
+    List<FinishedDeployment> findFinishedInProduction(Collection<Long> projectIds);
+
+    Optional<Deployment> findByProject_IdAndGithubDeploymentId(Long projectId, Long githubDeploymentId);
 
     record LatestDeployment(Long projectId, DeploymentStatus status, Instant timestamp) {}
 

@@ -106,6 +106,8 @@ public class CommitService {
                 .userId(c.getUser() == null ? null : c.getUser().getId())
                 .message(c.getMessage())
                 .timestamp(c.getTimestamp())
+                .sha(c.getSha())
+                .authorName(c.getAuthorName())
                 .build();
     }
 }

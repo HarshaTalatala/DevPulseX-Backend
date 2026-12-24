@@ -160,7 +160,7 @@ public class DashboardService {
         for (CommitCount row : data.commits()) {
             ProjectMetricsDto metrics = byId.get(row.projectId());
             metrics.setTotalCommits(metrics.getTotalCommits() + row.total());
-            metrics.getCommitsPerUser().merge(row.userId(), row.total(), Long::sum);
+            if (row.userId() != null) metrics.getCommitsPerUser().merge(row.userId(), row.total(), Long::sum);
         }
         for (CommitTime row : data.commitTimes()) {
             LocalDate day = row.timestamp().atZone(ZoneId.systemDefault()).toLocalDate();

@@ -1,5 +1,6 @@
 package com.devpulsex.model;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -56,4 +57,16 @@ public class Project {
 
     // Optional Trello board link for integration
     private String trelloBoardId;
+
+    /** "owner/name" of the GitHub repository that sends webhooks for this project. */
+    private String githubRepo;
+
+    /** Encrypted at rest via OAuthTokenEncryptor. */
+    @Column(length = 512)
+    private String webhookSecret;
+
+    /** GitHub environment that counts as production; null means any environment named like "production". */
+    private String productionEnvironment;
+
+    private Instant lastWebhookAt;
 }

@@ -89,7 +89,10 @@ public class ProjectService {
                 .id(p.getId())
                 .name(p.getName())
                 .teamId(teamId)
-            .trelloBoardId(p.getTrelloBoardId())
+                .trelloBoardId(p.getTrelloBoardId())
+                .githubRepo(p.getGithubRepo())
+                .productionEnvironment(p.getProductionEnvironment())
+                .lastWebhookAt(p.getLastWebhookAt())
                 .build();
     }
 }
