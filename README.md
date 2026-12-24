@@ -1,6 +1,53 @@
 # DevPulseX Backend
 
-Spring Boot API for DevPulseX. The backend provides authentication, OAuth integrations, project and team management, task and issue tracking, GitHub analytics, deployments, and Trello synchronization.
+Spring Boot API for DevPulseX, which tracks how software teams deliver. GitHub reports each push and deployment through a signed webhook, and the API turns them into the four DORA metrics per project. Teams, projects, tasks, issues, GitHub analytics and Trello synchronization sit around that.
+
+- Live: https://devpulse.harshabuilds.tech (use "Try Demo Mode" to look around without an account)
+- Frontend: https://github.com/HarshaTalatala/DevPulseX-Frontend
+
+## How it works
+
+```mermaid
+flowchart LR
+    GH[GitHub repository] -- "push, deployment_status<br/>signed with HMAC-SHA256" --> WH[Webhook endpoint]
+    WH -- "verify, drop repeats, store" --> DB[(PostgreSQL)]
+    UI[Next.js frontend] -- JWT --> API[REST API]
+    API -- "only the caller's teams" --> DB
+    DB --> DORA[DORA metrics]
+    DORA --> UI
+    API -- "timeout, cache, last good result" --> GHAPI[GitHub API]
+    API --> TR[Trello API]
+```
+
+### Delivery metrics
+
+Connect a project to a repository on the Projects page (or `POST /api/projects/{id}/github-webhook`). The response holds a secret, which is shown once. On GitHub, add a webhook with the payload URL and secret, content type `application/json`, and the events **Pushes** and **Deployment statuses**.
+
+| Metric | Definition here |
+| --- | --- |
+| Deployment frequency | Successful production deployments per week |
+| Lead time | Median time from commit to the first successful deployment that contains it |
+| Change failure rate | Failed deployments divided by finished ones |
+| Recovery time | Median time from the first failure to the next successful deployment |
+
+Limits worth knowing: an incident caused by a deployment that itself succeeded is not counted as a failure, and only pushes to the default branch are recorded. By default a deployment counts as production if GitHub flags its environment as production or the name starts with "prod"; a different environment name can be set when connecting. Deployments entered by hand count as production.
+
+GitHub can deliver the same event twice or out of order. Each delivery id is stored in the same transaction as its data, and events for one project are processed one at a time, so a repeat changes nothing.
+
+### Design decisions
+
+- **Access follows team membership.** Admins see everything; managers and developers see only projects of their own teams, and list queries filter in SQL.
+- **The dashboard query count is constant.** It aggregates with grouped queries. Before, it loaded each project's rows separately:
+
+  | Projects | SQL statements before | after |
+  | --- | --- | --- |
+  | 1 | 63 | 11 |
+  | 10 | 252 | 11 |
+  | 50 | 1,092 | 11 |
+
+- **An outage is not reported as zero.** If GitHub fails, the last good result is returned and marked `stale`; without one the API answers 503. A failure is never cached.
+- **A matching email does not link accounts.** To link GitHub or Google to a password account, the user has to be signed in to it. Otherwise anyone could register a victim's email first and share the account after the victim's OAuth login.
+- **OAuth tokens are encrypted** with AES-GCM before they are stored.
 
 ## Stack
 
@@ -31,7 +78,7 @@ The Maven enforcer requires Java 25.
 
 ## Local Development
 
-From the `backend/` directory, copy the environment template:
+From the repository root, copy the environment template:
 
 ```powershell
 Copy-Item .env.example .env
@@ -112,17 +159,32 @@ All application routes are prefixed with `/api`.
 | Authentication | `/api/auth/register`, `/api/auth/login`, `/api/auth/github`, `/api/auth/google` |
 | Users | `/api/users` |
 | Teams | `/api/teams` |
-| Projects | `/api/projects` |
+| Projects | `/api/projects`, `/api/projects/{id}/github-webhook` |
 | Tasks | `/api/tasks` |
 | Issues | `/api/issues` |
 | Commits | `/api/commits` |
 | Deployments | `/api/deployments` |
-| Dashboard analytics | `/api/dashboard/summary`, `/api/dashboard/projects`, `/api/dashboard/users` |
+| Dashboard analytics | `/api/dashboard/summary`, `/api/dashboard/projects`, `/api/dashboard/users`, `/api/dashboard/delivery-metrics?projectId=&days=30` |
+| GitHub webhook | `/api/webhooks/github/{projectId}` (public, authenticated by its signature) |
 | GitHub analytics | `/api/github/insights`, `/api/github/repositories` |
 | Trello | `/api/trello/boards`, `/api/trello/boards/{boardId}/lists`, `/api/trello/lists/{listId}/cards` |
 | Trello sync | `/api/trello/project/{projectId}/sync-tasks` |
 
-Most protected routes require a valid JWT supplied by the frontend authentication flow.
+All other routes except sign-in and health require a valid JWT. A missing or expired one gets 401, an action the role does not allow gets 403, and a conflict with existing data gets 409.
+
+### Roles
+
+| Role | Can |
+| --- | --- |
+| `DEVELOPER` | See their teams' projects, move tasks, manage issues, record commits |
+| `MANAGER` | Also manage their teams, projects, tasks, deployments and webhooks |
+| `ADMIN` | Everything, including deleting and managing users |
+
+New accounts are developers. Make the first admin in the database, then use the Users page for everyone else:
+
+```sql
+UPDATE users SET role = 'ADMIN' WHERE email = 'you@example.com';
+```
 
 ## Tests and Build
 
@@ -148,18 +210,11 @@ The packaged application is written to `target/DevPulseX-Backend-1.0.0-mvp.jar`.
 
 ## Docker and Deployment
 
-The repository root includes Docker Compose for the backend workflow:
+Build and run the image. It uses the production profile, so pass the production variables:
 
-```powershell
-# From the repository root
-docker compose build
-docker compose up -d
-```
-
-The Docker deployment uses the production profile and PostgreSQL settings. Configure the required production environment variables before starting it. Stop the stack with:
-
-```powershell
-docker compose down
+```bash
+docker build -t devpulsex-backend .
+docker run --env-file .env -p 8080:8080 devpulsex-backend
 ```
 
 Render deployment uses the backend `Dockerfile`, `build.sh`, and `start.sh`. Production requires PostgreSQL and the OAuth, JWT, CORS, and Trello variables listed above. See `docs/GO_LIVE_CHECKLIST.md` before releasing.
@@ -170,4 +225,3 @@ Render deployment uses the backend `Dockerfile`, `build.sh`, and `start.sh`. Pro
 - `docs/POSTMAN.md`
 - `docs/TRELLO.md`
 - `docs/GO_LIVE_CHECKLIST.md`
-- `../frontend/README.md`

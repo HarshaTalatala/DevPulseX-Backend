@@ -28,16 +28,18 @@ Notes:
 
 ## 2) Pre-Deploy Release Gate
 
-Run from `backend/`:
+Run in the backend repository:
 
 ```powershell
-.\mvnw.cmd "-Dtest=AuthIntegrationTest,UserEndpointIntegrationTest,AccessScopeLayer1L1Test,AccessScopeExtendedLayer1L1Test" test
+.\mvnw.cmd test
 .\mvnw.cmd -q -DskipTests package
 ```
 
-Run from `frontend/`:
+Run in the frontend repository:
 
 ```powershell
+npx tsc --noEmit
+npm run lint
 npm run build
 ```
 
@@ -53,6 +55,8 @@ Verify:
 - Register and login succeed
 - OAuth callback flow returns authenticated session/token
 - Team/project/task/issue create and list APIs work
+- Sign-in with GitHub and with Google works
+- A connected GitHub webhook shows a green tick under Recent Deliveries, and the push appears on the Commits page
 - Cross-team access to project/task/issue/commit/deployment is denied (403)
 
 ## 4) Monitoring and Logs

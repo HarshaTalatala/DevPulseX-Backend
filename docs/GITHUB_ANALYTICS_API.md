@@ -33,35 +33,18 @@ Accept: application/json
   "recentCommits": 23,
   "fetchedAt": "2025-11-01T18:10:00Z",
   "avatarUrl": "https://avatars.githubusercontent.com/u/123456?v=4",
-  "profileUrl": "https://github.com/johndoe"
+  "profileUrl": "https://github.com/johndoe",
+  "stale": false
 }
 ```
 
 ### Error Responses
 
-#### 401 Unauthorized
-```json
-{
-  "status": 401,
-  "message": "Unauthorized"
-}
-```
-
-#### 400 Bad Request (No GitHub Token)
-```json
-{
-  "status": 400,
-  "message": "User has no GitHub access token"
-}
-```
-
-#### 500 Internal Server Error
-```json
-{
-  "status": 500,
-  "message": "Error fetching GitHub insights"
-}
-```
+| Status | Message | When |
+| --- | --- | --- |
+| 401 | `Please sign in` | The JWT is missing, invalid or expired |
+| 400 | `GitHub account not linked` | The user has not linked GitHub |
+| 503 | GitHub is unavailable | GitHub failed and there is no earlier result to return |
 
 ---
 
@@ -112,8 +95,8 @@ The data is then displayed in:
 
 ## Security Notes
 
-1. **Authentication Required:** All requests must include a valid JWT token obtained via GitHub OAuth login
-2. **GitHub Token Protected:** The user's GitHub access token is stored in the database but never exposed in API responses
+1. **Authentication Required:** All requests must include a valid JWT token from any sign-in method; the account needs GitHub linked
+2. **GitHub Token Protected:** The user's GitHub access token is stored encrypted and never exposed in API responses
 3. **CORS Enabled:** Frontend origin (http://localhost:3000) is whitelisted in Spring Security configuration
 4. **Rate Limiting:** GitHub API has rate limits (5000 requests/hour for authenticated users). The service includes error handling for API failures.
 
@@ -123,24 +106,6 @@ The data is then displayed in:
 
 The backend service includes comprehensive error handling:
 
-1. **GitHub API Failures:** Returns zero values instead of failing completely
-2. **Missing Token:** Returns 400 Bad Request with clear message
-3. **Invalid User:** Returns 401 Unauthorized
-4. **Network Issues:** Logs error and returns graceful fallback
-
-All errors are logged with appropriate log levels for debugging.
-
----
-
-## Monitoring & Logging
-
-The following log messages are generated:
-
-```
-INFO  - Fetching GitHub insights for user: user@example.com
-INFO  - Fetching GitHub insights for user: johndoe
-INFO  - GitHub insights fetched successfully for johndoe: repos=42, PRs=156, commits=23
-INFO  - Successfully fetched GitHub insights for user: user@example.com
-```
-
-Errors are logged at ERROR or WARN level with stack traces when applicable.
+1. **GitHub API failures:** return the last good result with `"stale": true`, or 503 if there is none. Zeros are never returned in place of an error, and failures are not cached.
+2. **GitHub not linked:** 400 with a clear message.
+3. **Invalid session:** 401.
