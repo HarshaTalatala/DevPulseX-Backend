@@ -37,7 +37,7 @@ From the `backend/` directory, copy the environment template:
 Copy-Item .env.example .env
 ```
 
-Set at least a long local `JWT_SECRET` in `.env`. OAuth credentials are required only for the providers you want to use. The default application configuration uses an in-memory H2 database when `SPRING_DATASOURCE_URL` is not set.
+Set at least a long local `JWT_SECRET` and `TRELLO_ENC_SECRET` in `.env`. OAuth credentials are required only for the providers you want to use. The default application configuration uses an in-memory H2 database when `SPRING_DATASOURCE_URL` is not set.
 
 Start the API with the Maven Wrapper:
 
@@ -80,9 +80,9 @@ Runtime configuration is supplied through environment variables. Do not commit `
 | `TRELLO_KEY` | Trello application key. |
 | `TRELLO_SECRET` | Optional Trello application secret. |
 | `TRELLO_REDIRECT_URI` | Trello callback URL. |
-| `TRELLO_ENC_SECRET` | Secret used to protect stored Trello credentials. |
+| `TRELLO_ENC_SECRET` | Required, at least 32 bytes. Encrypts stored GitHub, Google, and Trello tokens. |
 
-The source of truth for local defaults is `src/main/resources/application.properties`. Production overrides are in `src/main/resources/application-prod.properties`.
+Local defaults live in `src/main/resources/application.yml`, which contains no secrets. To override them personally, create a git-ignored `application.properties` next to it. Production overrides are in `src/main/resources/application-prod.properties`.
 
 ## API Checks
 
