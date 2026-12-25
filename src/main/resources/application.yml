@@ -48,7 +48,3 @@ trello:
   encryption:
     # At least 32 bytes; also encrypts stored GitHub and Google tokens.
     secret: ${TRELLO_ENC_SECRET}
-  rate:
-    limit:
-      requests: 295
-      window-seconds: 10

@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.devpulsex.dto.trello.TrelloBoardView;
 import com.devpulsex.service.TrelloService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -35,6 +36,13 @@ public class TrelloController {
         return trelloService.getUserBoards(authentication);
     }
 
+    @GetMapping("/boards/{boardId}")
+    @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER') or hasRole('DEVELOPER')")
+    @Operation(summary = "Get a Trello board with its lists and cards")
+    public TrelloBoardView getBoard(@PathVariable String boardId, Authentication authentication) {
+        return trelloService.getBoard(boardId, authentication);
+    }
+
     @GetMapping("/boards/{boardId}/lists")
     @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER') or hasRole('DEVELOPER')")
     @Operation(summary = "Get lists on a Trello board")
@@ -53,6 +61,6 @@ public class TrelloController {
     @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER')")
     @Operation(summary = "Fetch Trello data for project (admin/manager only)")
     public Object syncProject(@PathVariable Long projectId, Authentication authentication) {
-        return trelloService.getTrelloDashboardForProject(projectId, authentication);
+        return trelloService.getProjectBoard(projectId, authentication);
     }
 }

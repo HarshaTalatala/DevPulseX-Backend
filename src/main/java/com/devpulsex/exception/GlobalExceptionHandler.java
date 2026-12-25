@@ -90,7 +90,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(TrelloApiException.class)
     public ResponseEntity<ApiError> handleTrello(TrelloApiException ex, HttpServletRequest request) {
-        return error(HttpStatus.BAD_GATEWAY, ex.getMessage(), request);
+        return error(ex.getStatus(), ex.getMessage(), request);
     }
 
     @ExceptionHandler(Exception.class)

@@ -134,6 +134,8 @@ public class SecurityConfig {
                         .requestMatchers("/", "/error").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui.html", "/swagger-ui/**").permitAll()
+                        // Linking Trello changes the signed-in account
+                        .requestMatchers("/api/auth/trello/**").authenticated()
                         // Authentication endpoints (register/login) are public
                         .requestMatchers("/api/auth/**").permitAll()
                         // GitHub cannot send a JWT; the controller verifies each delivery's HMAC signature

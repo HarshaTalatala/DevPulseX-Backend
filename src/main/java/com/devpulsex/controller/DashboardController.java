@@ -14,6 +14,7 @@ import com.devpulsex.dto.dashboard.ProjectMetricsDto;
 import com.devpulsex.dto.dashboard.UserMetricsDto;
 import com.devpulsex.service.DashboardService;
 import com.devpulsex.service.DeliveryMetricsService;
+import com.devpulsex.service.TrelloService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -27,10 +28,13 @@ public class DashboardController {
 
     private final DashboardService dashboardService;
     private final DeliveryMetricsService deliveryMetricsService;
+    private final TrelloService trelloService;
 
-    public DashboardController(DashboardService dashboardService, DeliveryMetricsService deliveryMetricsService) {
+    public DashboardController(DashboardService dashboardService, DeliveryMetricsService deliveryMetricsService,
+                               TrelloService trelloService) {
         this.dashboardService = dashboardService;
         this.deliveryMetricsService = deliveryMetricsService;
+        this.trelloService = trelloService;
     }
 
     @GetMapping("/projects")
@@ -86,6 +90,6 @@ public class DashboardController {
     @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER') or hasRole('DEVELOPER')")
     @Operation(summary = "Get Trello aggregate for a project")
     public Object getTrelloForProject(@PathVariable Long projectId, Authentication authentication) {
-        return dashboardService.getTrelloDashboardForProject(projectId, authentication);
+        return trelloService.getProjectBoard(projectId, authentication);
     }
 }

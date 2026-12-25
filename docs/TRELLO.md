@@ -1,29 +1,49 @@
 # Trello Integration
 
-Configure Trello in `src/main/resources/application.properties` (or env vars):
+A user links their own Trello account, a manager connects a board to a project, and a sync copies its cards into tasks. It is read-only: nothing here changes Trello.
 
-```
-trello.api.key=${TRELLO_KEY}
-trello.api.base-url=https://api.trello.com/1
-trello.rate.limit.requests=295
-trello.rate.limit.window-seconds=10
-```
+## Setup
 
-Endpoints (all under `/api`):
-- `GET /trello/boards`: boards for the authenticated Trello-linked user
-- `GET /trello/boards/{boardId}/lists`: lists on a board
-- `GET /trello/lists/{listId}/cards`: cards in a list
-- `GET /dashboard/trello/{projectId}`: aggregated board view by project’s `trelloBoardId`
-- `GET /trello/project/{projectId}/sync` (Admin/Manager): fetch Trello data for project
-- `POST /trello/project/{projectId}/sync-tasks` (Admin/Manager): create tasks from Trello cards
+| Where | Variable | Value |
+| --- | --- | --- |
+| Backend | `TRELLO_KEY` | API key of the Trello Power-Up |
+| Backend | `TRELLO_ENC_SECRET` | At least 32 random bytes; encrypts stored tokens |
+| Frontend | `NEXT_PUBLIC_TRELLO_API_KEY` | **The same key** as `TRELLO_KEY`. A token only works with the key it was issued for |
 
-Project linking:
-- `Project.trelloBoardId` is persisted and exposed in `ProjectDto`.
-- Use `PUT /projects/{id}` with payload `{ name, teamId, trelloBoardId }` to link/unlink.
+Add the frontend's origin to the allowed origins of the API key on Trello.
 
-Rate limits:
-- Client honors Trello headers `x-ratelimit-remaining` / `x-ratelimit-reset` and sleeps until reset.
-- Soft window limiter ensures ~295 req / 10s max.
+## Linking
 
-Errors:
-- Trello API failures map to HTTP 502 with `TrelloApiException`.
+1. The frontend sends the user to `trello.com/1/authorize` with `scope=read` and a random state.
+2. Trello returns the token in the URL fragment, which browsers do not send to servers.
+3. The frontend checks the state and posts the token to `POST /api/auth/trello/link`. The backend calls Trello with it and stores it, encrypted, only if Trello accepts it.
+
+A token expires after 30 days; the UI then offers to link again. `POST /api/auth/trello/unlink` revokes the token on Trello and forgets it.
+
+## Endpoints
+
+All under `/api`, all with the Trello token of the signed-in user:
+
+- `GET /trello/boards`: open boards
+- `GET /trello/boards/{boardId}`: a board with its lists and cards, read with one Trello request
+- `GET /trello/boards/{boardId}/lists`, `GET /trello/lists/{listId}/cards`: raw Trello data
+- `GET /dashboard/trello/{projectId}`, `GET /trello/project/{projectId}/sync` (Admin/Manager): the project's board
+- `POST /trello/project/{projectId}/sync-tasks` (Admin/Manager): sync, returns `{ created, updated, ignored }`
+- `PUT /projects/{id}` with `trelloBoardId` connects a board, `null` disconnects it
+
+## Sync rules
+
+- A task remembers its card's id, so renaming or moving a card updates the task instead of creating another.
+- Only what changed on Trello since the last sync is applied. A status or title changed here stays until the same thing changes on the card.
+- The list name decides the status: done, complete, finished, shipped or closed; review, testing or QA; doing, in progress or WIP; blocked or on hold; anything else is to do.
+- Archiving or deleting a card leaves its task alone. A task deleted here comes back while its card is still on the board.
+- Trello returns at most 1,000 cards per board request.
+
+## Errors
+
+| Status | Meaning |
+| --- | --- |
+| 400 | No account linked, or access expired or was revoked: link again |
+| 404 | The board does not exist or this Trello account cannot see it |
+| 502 | Trello is unreachable or did not accept the key |
+| 503 | Trello's rate limit was still in force after three attempts |

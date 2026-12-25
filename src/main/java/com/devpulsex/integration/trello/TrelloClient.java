@@ -1,76 +1,70 @@
 package com.devpulsex.integration.trello;
 
-import java.time.Duration;
-import java.time.Instant;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
-import org.springframework.web.util.UriComponentsBuilder;
 
+import com.devpulsex.exception.TrelloApiException;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * Low-level Trello API client with simple rate limit handling.
+ * Trello REST calls on behalf of one user. The token travels in a header, never in the URL,
+ * so it cannot end up in logs or error messages.
  */
 @Component
 public class TrelloClient {
 
     private static final Logger log = LoggerFactory.getLogger(TrelloClient.class);
+    private static final int MAX_ATTEMPTS = 3;
 
     private final RestTemplate restTemplate;
-    private final ObjectMapper objectMapper;
+    private final String baseUrl;
+    private final String apiKey;
 
-    @Value("${trello.api.base-url}")
-    private String baseUrl;
-    @Value("${trello.api.key}")
-    private String apiKey;
-
-    @Value("${trello.rate.limit.requests}")
-    private int softLimitRequests;
-    @Value("${trello.rate.limit.window-seconds}")
-    private int softLimitWindowSeconds;
-
-    private int windowCount = 0;
-    private Instant windowStart = Instant.now();
-
-    public TrelloClient() {
+    public TrelloClient(@Value("${trello.api.base-url}") String baseUrl, @Value("${trello.api.key}") String apiKey) {
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(5_000);
         requestFactory.setReadTimeout(15_000);
         this.restTemplate = new RestTemplate(requestFactory);
-        this.objectMapper = new ObjectMapper();
+        this.baseUrl = baseUrl;
+        this.apiKey = apiKey;
     }
 
-    public JsonNode getBoards(String token) { return performGetJson("/members/me/boards", token); }
-    public JsonNode getLists(String boardId, String token) { return performGetJson("/boards/" + requireId(boardId) + "/lists", token); }
-    public JsonNode getCards(String listId, String token) { return performGetJson("/lists/" + requireId(listId) + "/cards", token); }
+    public JsonNode getMemberProfile(String token) {
+        return get("/members/me?fields=id,username,fullName", token);
+    }
 
-    public JsonNode getMemberProfile(String token) { return performGetJson("/members/me", token); }
+    public JsonNode getBoards(String token) {
+        return get("/members/me/boards?filter=open&fields=id,name,url", token);
+    }
 
-    @SuppressWarnings("null")
+    /** The board with its open lists, the cards on them and its members, in a single request. */
+    public JsonNode getBoard(String boardId, String token) {
+        return get("/boards/" + requireId(boardId) + "?fields=id,name,url"
+                + "&lists=open&list_fields=id,name,pos"
+                + "&cards=visible&card_fields=id,name,desc,idList,idMembers,labels,pos"
+                + "&members=all&member_fields=id,fullName,username", token);
+    }
+
+    public JsonNode getLists(String boardId, String token) {
+        return get("/boards/" + requireId(boardId) + "/lists", token);
+    }
+
+    public JsonNode getCards(String listId, String token) {
+        return get("/lists/" + requireId(listId) + "/cards", token);
+    }
+
     public void revokeToken(String token) {
-        applySoftWindowLimit();
-        String url = buildUrl("/tokens/" + token, token);
-        HttpHeaders headers = new HttpHeaders();
-        HttpEntity<Void> entity = new HttpEntity<>(headers);
-        try {
-            restTemplate.exchange(url, HttpMethod.DELETE, entity, String.class);
-        } catch (RestClientException ex) {
-            if (ex.getMessage() != null && ex.getMessage().contains("404")) {
-                return; // Already revoked or invalid
-            }
-            throw ex;
-        }
+        restTemplate.exchange(baseUrl + "/tokens/{token}", HttpMethod.DELETE, request(token), String.class, token);
     }
 
     /** Ids go into the URL path, so anything but a plain Trello id is refused. */
@@ -81,105 +75,70 @@ public class TrelloClient {
         return id;
     }
 
-    private void sleepForRetry(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
+    private HttpEntity<Void> request(String token) {
+        if (!token.matches("[A-Za-z0-9._=-]+")) {
+            throw new IllegalArgumentException("Invalid Trello token. Please re-link your Trello account.");
         }
-    }
-
-    private void applySoftWindowLimit() {
-        long sleepMs = calculateSleepTime();
-        if (sleepMs > 0) {
-            log.info("Trello API rate limit pause");
-            try {
-                Thread.sleep(sleepMs);
-            } catch (InterruptedException ie) {
-                Thread.currentThread().interrupt();
-            }
-        }
-    }
-
-    private synchronized long calculateSleepTime() {
-        Instant now = Instant.now();
-        if (windowStart.plusSeconds(softLimitWindowSeconds).isBefore(now)) {
-            windowStart = now;
-            windowCount = 0;
-        }
-        windowCount++;
-        if (windowCount >= softLimitRequests) {
-            long sleepMs = Duration.between(now, windowStart.plusSeconds(softLimitWindowSeconds)).toMillis();
-            windowStart = Instant.now();
-            windowCount = 0;
-            return sleepMs;
-        }
-        return 0;
-    }
-
-    @SuppressWarnings("null")
-    private JsonNode performGetJson(String path, String token) {
-        applySoftWindowLimit();
-        String url = buildUrl(path, token);
-
         HttpHeaders headers = new HttpHeaders();
-        HttpEntity<Void> entity = new HttpEntity<>(headers);
-        int attempt = 0;
-        while (attempt < 3) {
-            attempt++;
+        headers.set(HttpHeaders.AUTHORIZATION,
+                "OAuth oauth_consumer_key=\"" + apiKey + "\", oauth_token=\"" + token + "\"");
+        return new HttpEntity<>(headers);
+    }
+
+    private JsonNode get(String path, String token) {
+        HttpEntity<Void> request = request(token);
+        for (int attempt = 1; ; attempt++) {
             try {
-                ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
-                handleRateLimitHeaders(response.getHeaders());
-                return objectMapper.readTree(response.getBody());
-            } catch (RestClientException ex) {
-                String errorMsg = ex.getMessage() != null ? ex.getMessage() : "Unknown error";
-                log.error("Trello API request failed");
-                
-                if (errorMsg.contains("429") && attempt < 3) {
-                    log.warn("Trello API rate limited");
-                    sleepForRetry(1500L * attempt);
+                return restTemplate.exchange(baseUrl + path, HttpMethod.GET, request, JsonNode.class).getBody();
+            } catch (HttpStatusCodeException ex) {
+                if (ex.getStatusCode().value() == 429 && attempt < MAX_ATTEMPTS && pause(1_500L * attempt)) {
                     continue;
                 }
-                
-                // For 401/403, don't retry - token is likely invalid
-                if (errorMsg.contains("401") || errorMsg.contains("403")) {
-                    log.error("Trello API authentication failed");
-                    throw new RestClientException("Trello authentication failed. Please re-link your account.", ex);
-                }
-                
-                throw ex;
-            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                log.error("Trello API response parsing failed");
-                throw new RestClientException("Failed to parse Trello response", e);
+                throw translate(ex);
+            } catch (RestClientException ex) {
+                log.warn("Trello request failed: {}", ex.getMessage());
+                throw new TrelloApiException(HttpStatus.BAD_GATEWAY, "Could not reach Trello. Please try again.", ex);
             }
         }
-        throw new RestClientException("Trello API request failed");
     }
 
-    private String buildUrl(String path, String token) {
-        return UriComponentsBuilder.fromUriString(baseUrl + path)
-                .queryParam("key", apiKey)
-                .queryParam("token", token)
-                .build().toUriString();
+    /**
+     * Trello answers 401 for a bad key, a bad token and a board the user may not see.
+     * Only the text of the body tells them apart, and only one of them is fixed by linking again.
+     */
+    private static TrelloApiException translate(HttpStatusCodeException ex) {
+        int status = ex.getStatusCode().value();
+        String body = ex.getResponseBodyAsString().toLowerCase();
+        log.warn("Trello answered {}: {}", status, body.length() > 200 ? body.substring(0, 200) : body);
+
+        if (status == 401 && body.contains("invalid key")) {
+            // Also the answer to an unknown token, or one that was issued for another key.
+            return new TrelloApiException(HttpStatus.BAD_GATEWAY, "Trello did not accept the connection. "
+                    + "Please re-link your Trello account. If that does not help, TRELLO_KEY on the server "
+                    + "differs from the key the web app uses.", ex);
+        }
+        if (status == 401 && !body.contains("permission")) {
+            return new TrelloApiException(HttpStatus.BAD_REQUEST,
+                    "Trello access has expired or was revoked. Please re-link your Trello account.", ex);
+        }
+        if (status == 429) {
+            return new TrelloApiException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Trello is limiting requests. Please try again in a few seconds.", ex);
+        }
+        if (status < 500) {
+            return new TrelloApiException(HttpStatus.NOT_FOUND,
+                    "This Trello board does not exist, or your Trello account cannot see it", ex);
+        }
+        return new TrelloApiException(HttpStatus.BAD_GATEWAY, "Trello is not available right now", ex);
     }
 
-    private void handleRateLimitHeaders(HttpHeaders headers) {
-        String remaining = headers.getFirst("x-ratelimit-remaining");
-        String reset = headers.getFirst("x-ratelimit-reset");
-        if (remaining != null && reset != null) {
-            try {
-                int rem = Integer.parseInt(remaining);
-                long resetEpoch = Long.parseLong(reset);
-                if (rem <= 0) {
-                    long sleepMs = (resetEpoch * 1000L) - System.currentTimeMillis();
-                    if (sleepMs > 0) {
-                        log.info("Trello hard limit reached. Sleeping {} ms until reset.", sleepMs);
-                        try { Thread.sleep(sleepMs); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                    }
-                }
-            } catch (NumberFormatException ignored) {
-                // Ignore malformed headers
-            }
+    private static boolean pause(long millis) {
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 }

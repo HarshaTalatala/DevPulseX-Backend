@@ -49,7 +49,6 @@ public class DashboardService {
     private final IssueRepository issueRepository;
     private final DeploymentRepository deploymentRepository;
     private final TeamRepository teamRepository;
-    private final TrelloService trelloService;
     private final AuthorizationScopeService authorizationScopeService;
 
     public DashboardService(ProjectRepository projectRepository,
@@ -59,7 +58,6 @@ public class DashboardService {
                              IssueRepository issueRepository,
                              DeploymentRepository deploymentRepository,
                              TeamRepository teamRepository,
-                             TrelloService trelloService,
                              AuthorizationScopeService authorizationScopeService) {
         this.projectRepository = projectRepository;
         this.userRepository = userRepository;
@@ -68,7 +66,6 @@ public class DashboardService {
         this.issueRepository = issueRepository;
         this.deploymentRepository = deploymentRepository;
         this.teamRepository = teamRepository;
-        this.trelloService = trelloService;
         this.authorizationScopeService = authorizationScopeService;
     }
 
@@ -260,26 +257,5 @@ public class DashboardService {
                 .projects(projectMetrics)
                 .users(userMetrics)
                 .build();
-    }
-
-    // Trello aggregation for a board id. Returns { lists: [ { listId, listName, cards: [...] } ] }
-    public Map<String, Object> getTrelloDashboardForBoard(String boardId, org.springframework.security.core.Authentication authentication) {
-        if (boardId == null || boardId.isBlank()) {
-            throw new IllegalArgumentException("boardId must not be blank");
-        }
-        return trelloService.buildBoardAggregate(boardId, authentication);
-    }
-
-    // Convenience by project id (pull boardId from project)
-    @SuppressWarnings("null")
-    public Map<String, Object> getTrelloDashboardForProject(Long projectId, org.springframework.security.core.Authentication authentication) {
-        Project project = projectRepository.findById(projectId)
-                .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + projectId));
-        authorizationScopeService.requireProjectAccess(project);
-        String boardId = project.getTrelloBoardId();
-        if (boardId == null || boardId.isBlank()) {
-            throw new IllegalArgumentException("Project does not have a trelloBoardId configured");
-        }
-        return trelloService.buildBoardAggregate(boardId, authentication);
     }
 }

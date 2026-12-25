@@ -167,7 +167,7 @@ All application routes are prefixed with `/api`.
 | Dashboard analytics | `/api/dashboard/summary`, `/api/dashboard/projects`, `/api/dashboard/users`, `/api/dashboard/delivery-metrics?projectId=&days=30` |
 | GitHub webhook | `/api/webhooks/github/{projectId}` (public, authenticated by its signature) |
 | GitHub analytics | `/api/github/insights`, `/api/github/repositories` |
-| Trello | `/api/trello/boards`, `/api/trello/boards/{boardId}/lists`, `/api/trello/lists/{listId}/cards` |
+| Trello | `/api/trello/boards`, `/api/trello/boards/{boardId}` |
 | Trello sync | `/api/trello/project/{projectId}/sync-tasks` |
 
 All other routes except sign-in and health require a valid JWT. A missing or expired one gets 401, an action the role does not allow gets 403, and a conflict with existing data gets 409.
