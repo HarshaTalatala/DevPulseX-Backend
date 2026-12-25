@@ -3,6 +3,7 @@ package com.devpulsex.service;
 import java.time.Instant;
 import java.util.List;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
 import com.devpulsex.dto.commit.CommitDto;
@@ -17,6 +18,8 @@ import com.devpulsex.repository.UserRepository;
 
 @Service
 public class CommitService {
+    private static final int MAX_LISTED = 500;
+
     private final CommitRepository commitRepository;
     private final ProjectRepository projectRepository;
     private final UserRepository userRepository;
@@ -30,9 +33,10 @@ public class CommitService {
         this.authorizationScopeService = authorizationScopeService;
     }
 
+    /** The newest commits in visible projects. */
     public List<CommitDto> getAll() {
-        return commitRepository.findAll().stream()
-                .filter(commit -> commit.getProject() != null && authorizationScopeService.hasProjectAccess(commit.getProject()))
+        return commitRepository.findByProject_IdInOrderByTimestampDescIdDesc(
+                authorizationScopeService.visibleProjectIds(), Limit.of(MAX_LISTED)).stream()
                 .map(this::toDto)
                 .toList();
     }
@@ -90,8 +94,7 @@ public class CommitService {
             return;
         }
 
-        boolean isMember = team.getMembers().stream().anyMatch(member -> member.getId().equals(user.getId()));
-        if (!isMember) {
+        if (!authorizationScopeService.isTeamMember(team, user)) {
             throw new IllegalArgumentException("Commit user must be a member of the project's team");
         }
     }
@@ -103,6 +106,8 @@ public class CommitService {
                 .userId(c.getUser() == null ? null : c.getUser().getId())
                 .message(c.getMessage())
                 .timestamp(c.getTimestamp())
+                .sha(c.getSha())
+                .authorName(c.getAuthorName())
                 .build();
     }
 }

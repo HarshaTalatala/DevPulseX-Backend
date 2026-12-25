@@ -24,25 +24,25 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 @EnableCaching
 public class CacheConfig {
 
+    public static final String GITHUB_LAST_GOOD = "githubLastGood";
+
     /**
      * Primary cache manager for GitHub data.
      * 
      * Cache Names:
      * - githubInsights: User's GitHub analytics (repos, PRs, issues, stars) - 5 min TTL
      * - githubRepositories: List of user's GitHub repositories - 5 min TTL
-     * - githubUserProfile: GitHub user profile data - 5 min TTL
-     * - githubRateLimit: Rate limit tracking - 1 min TTL (handled separately)
+     * - githubLastGood: last successful results, served when GitHub fails - 24 h TTL
      * 
      * @return Configured CacheManager
      */
     @Bean
-    @Primary    @SuppressWarnings("null")    public CacheManager cacheManager() {
+    @Primary
+    @SuppressWarnings("null")
+    public CacheManager cacheManager() {
         CaffeineCacheManager cacheManager = new CaffeineCacheManager(
             "githubInsights",
-            "githubRepositories", 
-            "githubUserProfile",
-            "githubMetrics",
-            "githubRateLimit"
+            "githubRepositories"
         );
         
         cacheManager.setCaffeine(Caffeine.newBuilder()
@@ -56,6 +56,11 @@ public class CacheConfig {
             .initialCapacity(50)
         );
         
+        cacheManager.registerCustomCache(GITHUB_LAST_GOOD, Caffeine.newBuilder()
+            .expireAfterWrite(24, TimeUnit.HOURS)
+            .maximumSize(1000)
+            .build());
+
         return cacheManager;
     }
 }

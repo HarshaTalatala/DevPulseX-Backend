@@ -6,7 +6,7 @@ import lombok.Builder;
 import lombok.Data;
 
 @Data
-@Builder
+@Builder(toBuilder = true)
 public class GithubInsightsResponse {
     private String username;
     private int repoCount;
@@ -33,4 +33,7 @@ public class GithubInsightsResponse {
     // Additional metadata
     private String avatarUrl;
     private String profileUrl;
+
+    /** True when GitHub is unavailable and this is the last good result; see fetchedAt. */
+    private boolean stale;
 }

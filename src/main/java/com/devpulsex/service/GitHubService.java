@@ -1,7 +1,12 @@
 package com.devpulsex.service;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -15,364 +20,103 @@ import org.springframework.web.reactive.function.client.WebClient;
 import com.devpulsex.dto.github.GithubInsightsResponse;
 import com.fasterxml.jackson.databind.JsonNode;
 
+/**
+ * Reads from the GitHub API. Any failed call fails the whole fetch: returning zeros
+ * instead would cache a wrong answer and hide the outage from ResilientGitHubService.
+ */
 @Service
 public class GitHubService {
 
     private static final Logger log = LoggerFactory.getLogger(GitHubService.class);
+    private static final String API = "https://api.github.com";
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
     private final WebClient webClient;
-    
-    // Inject the configured WebClient with rate limit handling
+
     public GitHubService(@Qualifier("githubWebClient") WebClient webClient) {
         this.webClient = webClient;
     }
 
-    /**
-     * Fetch GitHub insights with caching enabled.
-     * Results are cached for 5 minutes to reduce GitHub API calls.
-     * Cache key is based on username to ensure user-specific caching.
-     * 
-     * Note: This method throws exceptions on rate limits or API errors.
-     * Use ResilientGitHubService for automatic fallback to cache.
-     */
     @Cacheable(value = "githubInsights", key = "#username")
     public GithubInsightsResponse fetchInsights(String username, String accessToken) {
-        log.info("GitHub insights fetch started");
-        try {
-            // Fetch user profile data
-            JsonNode userProfile = fetchUserProfile(username, accessToken);
-            
-            // Fetch activity metrics
-            int repoCount = fetchRepoCount(accessToken);
-            int prTotal = fetchTotalPullRequests(username, accessToken);
-            int issueTotal = fetchTotalIssues(username, accessToken);
-            int recentCommits = fetchRecentCommitCount(username, accessToken);
-            int recentPRs = fetchRecentPRCount(username, accessToken);
-            int recentIssuesCount = fetchRecentIssuesCount(username, accessToken);
-            int totalStars = fetchTotalStars(accessToken);
-            String mostActiveRepo = fetchMostActiveRepo(username, accessToken);
-            
-            // Extract profile data
-            int followers = userProfile != null ? userProfile.path("followers").asInt(0) : 0;
-            int following = userProfile != null ? userProfile.path("following").asInt(0) : 0;
-            int publicGists = userProfile != null ? userProfile.path("public_gists").asInt(0) : 0;
-            
-                log.info("GitHub insights fetch succeeded");
-            
-            return GithubInsightsResponse.builder()
-                    .username(username)
-                    .repoCount(repoCount)
-                    .totalPullRequests(prTotal)
-                    .recentCommits(recentCommits)
-                    .totalIssues(issueTotal)
-                    .openIssues(fetchOpenIssuesCount(username, accessToken))
-                    .closedIssues(issueTotal - fetchOpenIssuesCount(username, accessToken))
-                    .totalStars(totalStars)
-                    .followers(followers)
-                    .following(following)
-                    .publicGists(publicGists)
-                    .recentPRs(recentPRs)
-                    .recentIssues(recentIssuesCount)
-                    .mostActiveRepo(mostActiveRepo)
-                    .profileUrl("https://github.com/" + username)
-                    .build();
-        } catch (Exception e) {
-            log.error("GitHub insights fetch failed");
-            // Return empty insights on error rather than failing
-            return GithubInsightsResponse.builder()
-                    .username(username)
-                    .repoCount(0)
-                    .totalPullRequests(0)
-                    .recentCommits(0)
-                    .totalIssues(0)
-                    .openIssues(0)
-                    .closedIssues(0)
-                    .totalStars(0)
-                    .followers(0)
-                    .following(0)
-                    .publicGists(0)
-                    .recentPRs(0)
-                    .recentIssues(0)
-                    .mostActiveRepo("")
-                    .profileUrl("https://github.com/" + username)
-                    .build();
+        String weekAgo = LocalDate.now(ZoneOffset.UTC).minusDays(7).toString();
+
+        JsonNode profile = get("/users/" + username, accessToken);
+        JsonNode repos = get("/user/repos?per_page=100", accessToken);
+        JsonNode events = get("/users/" + username + "/events?per_page=100", accessToken);
+        int totalIssues = searchCount("issues", "type:issue+author:" + username, accessToken);
+        int openIssues = searchCount("issues", "type:issue+author:" + username + "+state:open", accessToken);
+
+        int stars = 0;
+        for (JsonNode repo : repos) {
+            stars += repo.path("stargazers_count").asInt(0);
         }
-    }
-    
-    private JsonNode fetchUserProfile(String username, String accessToken) {
-        try {
-            return webClient.get()
-                    .uri("https://api.github.com/users/" + username)
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-        } catch (Exception e) {
-            log.warn("GitHub user profile fetch failed");
-            return null;
-        }
-    }
-    
-    private int fetchTotalIssues(String username, String accessToken) {
-        try {
-            JsonNode search = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .scheme("https")
-                            .host("api.github.com")
-                            .path("/search/issues")
-                            .queryParam("q", "type:issue+author:" + username)
-                            .queryParam("per_page", "1")
-                            .build())
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            return search != null && search.has("total_count") ? search.get("total_count").asInt() : 0;
-        } catch (Exception e) {
-            log.warn("GitHub total issues fetch failed");
-            return 0;
-        }
-    }
-    
-    private int fetchOpenIssuesCount(String username, String accessToken) {
-        try {
-            JsonNode search = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .scheme("https")
-                            .host("api.github.com")
-                            .path("/search/issues")
-                            .queryParam("q", "type:issue+author:" + username + "+state:open")
-                            .queryParam("per_page", "1")
-                            .build())
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            return search != null && search.has("total_count") ? search.get("total_count").asInt() : 0;
-        } catch (Exception e) {
-            log.warn("GitHub open issues fetch failed");
-            return 0;
-        }
-    }
-    
-    private int fetchRecentPRCount(String username, String accessToken) {
-        try {
-            Instant cutoff = Instant.now().minus(7, ChronoUnit.DAYS);
-            String dateStr = cutoff.toString().substring(0, 10);
-            String query = "type:pr+author:" + username + "+created:>=" + dateStr;
-            JsonNode search = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .scheme("https")
-                            .host("api.github.com")
-                            .path("/search/issues")
-                            .queryParam("q", query)
-                            .queryParam("per_page", "1")
-                            .build())
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            int count = search != null && search.has("total_count") ? search.get("total_count").asInt() : 0;
-            log.info("GitHub recent PR count fetched");
-            return count;
-        } catch (Exception e) {
-            log.error("GitHub recent PR fetch failed");
-            return 0;
-        }
-    }
-    
-    private int fetchRecentIssuesCount(String username, String accessToken) {
-        try {
-            Instant cutoff = Instant.now().minus(7, ChronoUnit.DAYS);
-            String dateStr = cutoff.toString().substring(0, 10);
-            String query = "type:issue+author:" + username + "+created:>=" + dateStr;
-            JsonNode search = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .scheme("https")
-                            .host("api.github.com")
-                            .path("/search/issues")
-                            .queryParam("q", query)
-                            .queryParam("per_page", "1")
-                            .build())
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            int count = search != null && search.has("total_count") ? search.get("total_count").asInt() : 0;
-            log.info("GitHub recent issue count fetched");
-            return count;
-        } catch (Exception e) {
-            log.error("GitHub recent issue fetch failed");
-            return 0;
-        }
-    }
-    
-    private int fetchTotalStars(String accessToken) {
-        try {
-            JsonNode repos = webClient.get()
-                    .uri("https://api.github.com/user/repos?per_page=100")
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            if (repos == null || !repos.isArray()) return 0;
-            int stars = 0;
-            for (JsonNode repo : repos) {
-                stars += repo.path("stargazers_count").asInt(0);
-            }
-            return stars;
-        } catch (Exception e) {
-            log.warn("GitHub total stars fetch failed");
-            return 0;
-        }
-    }
-    
-    private String fetchMostActiveRepo(String username, String accessToken) {
-        try {
-            JsonNode events = webClient.get()
-                    .uri("https://api.github.com/users/" + username + "/events?per_page=100")
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            if (events == null || !events.isArray()) return "";
-            
-            // Count events per repo
-            java.util.Map<String, Integer> repoActivity = new java.util.HashMap<>();
-            Instant cutoff = Instant.now().minus(30, ChronoUnit.DAYS);
-            for (JsonNode event : events) {
-                String createdAt = event.path("created_at").asText("");
-                if (!createdAt.isEmpty() && Instant.parse(createdAt).isAfter(cutoff)) {
-                    String repoName = event.path("repo").path("name").asText("");
-                    if (!repoName.isEmpty()) {
-                        repoActivity.put(repoName, repoActivity.getOrDefault(repoName, 0) + 1);
-                    }
-                }
-            }
-            
-            return repoActivity.entrySet().stream()
-                    .max(java.util.Map.Entry.comparingByValue())
-                    .map(java.util.Map.Entry::getKey)
-                    .orElse("");
-        } catch (Exception e) {
-            log.warn("GitHub most active repo fetch failed");
-            return "";
-        }
+
+        GithubInsightsResponse insights = GithubInsightsResponse.builder()
+                .username(username)
+                .repoCount(repos.size())
+                .totalPullRequests(searchCount("issues", "type:pr+author:" + username, accessToken))
+                // Commit search, not push events: those no longer carry commit counts.
+                .recentCommits(searchCount("commits", "author:" + username + "+author-date:>=" + weekAgo, accessToken))
+                .totalIssues(totalIssues)
+                .openIssues(openIssues)
+                .closedIssues(Math.max(0, totalIssues - openIssues))
+                .totalStars(stars)
+                .followers(profile.path("followers").asInt(0))
+                .following(profile.path("following").asInt(0))
+                .publicGists(profile.path("public_gists").asInt(0))
+                .recentPRs(searchCount("issues", "type:pr+author:" + username + "+created:>=" + weekAgo, accessToken))
+                .recentIssues(searchCount("issues", "type:issue+author:" + username + "+created:>=" + weekAgo, accessToken))
+                .mostActiveRepo(mostActiveRepo(events))
+                .profileUrl("https://github.com/" + username)
+                .build();
+        log.info("GitHub insights fetch succeeded");
+        return insights;
     }
 
-    private int fetchRepoCount(String accessToken) {
-        try {
-            // Fetch first page with 100 repos and count length; sufficient for basic analytics
-            JsonNode repos = webClient.get()
-                    .uri("https://api.github.com/user/repos?per_page=100")
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            return repos != null ? repos.size() : 0;
-        } catch (Exception e) {
-            log.warn("GitHub repo count fetch failed");
-            return 0;
-        }
+    /** Keyed by username: a token's hashCode can collide and show one user another's repositories. */
+    @Cacheable(value = "githubRepositories", key = "#username")
+    public JsonNode fetchRepositories(String username, String accessToken) {
+        JsonNode repos = get("/user/repos?per_page=100&sort=updated", accessToken);
+        log.info("GitHub repositories fetch succeeded");
+        return repos;
     }
 
-    private int fetchTotalPullRequests(String username, String accessToken) {
-        try {
-            // Use search API to get total PRs authored by the user
-            JsonNode search = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .scheme("https")
-                            .host("api.github.com")
-                            .path("/search/issues")
-                            .queryParam("q", "type:pr+author:" + username)
-                            .queryParam("per_page", "1")
-                            .build())
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            return search != null && search.has("total_count") ? search.get("total_count").asInt() : 0;
-        } catch (Exception e) {
-            log.warn("GitHub PR count fetch failed");
-            return 0;
-        }
-    }
-
-    private int fetchRecentCommitCount(String username, String accessToken) {
-        try {
-            // Use public events to approximate recent commits in last 7 days
-            JsonNode events = webClient.get()
-                    .uri(uriBuilder -> uriBuilder
-                            .scheme("https")
-                            .host("api.github.com")
-                            .path("/users/" + username + "/events")
-                            .queryParam("per_page", "100")
-                            .build())
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            if (events == null || !events.isArray()) {
-                log.warn("GitHub activity events fetch failed");
-                return 0;
+    private String mostActiveRepo(JsonNode events) {
+        Instant cutoff = Instant.now().minus(30, ChronoUnit.DAYS);
+        Map<String, Integer> activity = new HashMap<>();
+        for (JsonNode event : events) {
+            String createdAt = event.path("created_at").asText("");
+            String repo = event.path("repo").path("name").asText("");
+            if (!createdAt.isEmpty() && !repo.isEmpty() && Instant.parse(createdAt).isAfter(cutoff)) {
+                activity.merge(repo, 1, Integer::sum);
             }
-            Instant cutoff = Instant.now().minus(7, ChronoUnit.DAYS);
-            int commits = 0;
-            for (JsonNode ev : events) {
-                String type = ev.path("type").asText("");
-                String createdAt = ev.path("created_at").asText("");
-                if ("PushEvent".equals(type) && !createdAt.isEmpty()) {
-                    try {
-                        Instant t = Instant.parse(createdAt);
-                        if (t.isAfter(cutoff)) {
-                            // payload.size is number of commits in push
-                            int pushSize = ev.path("payload").path("size").asInt(0);
-                            commits += pushSize;
-                        }
-                    } catch (Exception e) {
-                        log.warn("GitHub event timestamp parse failed");
-                    }
-                }
-            }
-            log.info("GitHub recent commit count fetched");
-            return commits;
-        } catch (Exception e) {
-            log.error("GitHub recent commit fetch failed");
-            return 0;
         }
+        return activity.entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .orElse("");
     }
 
-    /**
-     * Fetch user's GitHub repositories with caching.
-     * Cache key is based on accessToken hash to ensure user-specific caching.
-     */
-    @Cacheable(value = "githubRepositories", key = "#accessToken.hashCode()")
-    public JsonNode fetchRepositories(String accessToken) {
-        log.info("GitHub repositories fetch started");
-        try {
-            String uri = "https://api.github.com/user/repos?per_page=100&sort=updated";
-            JsonNode response = webClient.get()
-                    .uri(uri)
-                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
-                    .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
-                    .retrieve()
-                    .bodyToMono(JsonNode.class)
-                    .block();
-            
-            log.info("GitHub repositories fetch succeeded");
-            return response;
-        } catch (Exception e) {
-            log.error("GitHub repositories fetch failed");
-            return null;
+    private int searchCount(String type, String query, String accessToken) {
+        JsonNode result = get("/search/" + type + "?per_page=1&q=" + query, accessToken);
+        if (!result.has("total_count")) {
+            throw new IllegalStateException("GitHub search response has no total_count");
         }
+        return result.get("total_count").asInt();
+    }
+
+    private JsonNode get(String pathAndQuery, String accessToken) {
+        JsonNode body = webClient.get()
+                .uri(API + pathAndQuery)
+                .header(HttpHeaders.ACCEPT, MediaType.APPLICATION_JSON_VALUE)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                .retrieve()
+                .bodyToMono(JsonNode.class)
+                .block(TIMEOUT);
+        if (body == null) {
+            throw new IllegalStateException("GitHub returned an empty response");
+        }
+        return body;
     }
 }

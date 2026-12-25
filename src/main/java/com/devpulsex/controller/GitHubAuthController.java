@@ -9,8 +9,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.lang.NonNull;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.ResponseCookie;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,11 +22,13 @@ import com.devpulsex.dto.auth.AuthResponse;
 import com.devpulsex.dto.github.GitHubAuthRequest;
 import com.devpulsex.dto.github.GitHubTokenResponse;
 import com.devpulsex.dto.github.GitHubUserProfile;
+import com.devpulsex.exception.OAuthAccountConflictException;
 import com.devpulsex.integration.oauth.OAuthTokenEncryptor;
 import com.devpulsex.model.Role;
 import com.devpulsex.model.User;
 import com.devpulsex.repository.UserRepository;
 import com.devpulsex.service.GitHubOAuthService;
+import com.devpulsex.service.OAuthAccountLinkPolicy;
 import com.devpulsex.service.UserService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -47,6 +49,7 @@ public class GitHubAuthController {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final UserService userService;
+    private final OAuthAccountLinkPolicy linkPolicy;
     private final OAuthTokenEncryptor tokenEncryptor;
     private final OAuthCookieSecurityResolver oauthCookieSecurityResolver;
 
@@ -55,6 +58,7 @@ public class GitHubAuthController {
                                  PasswordEncoder passwordEncoder,
                                  JwtUtil jwtUtil,
                                  UserService userService,
+                                 OAuthAccountLinkPolicy linkPolicy,
                                  OAuthTokenEncryptor tokenEncryptor,
                                  OAuthCookieSecurityResolver oauthCookieSecurityResolver) {
         this.oAuthService = oAuthService;
@@ -62,6 +66,7 @@ public class GitHubAuthController {
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.userService = userService;
+        this.linkPolicy = linkPolicy;
         this.tokenEncryptor = tokenEncryptor;
         this.oauthCookieSecurityResolver = oauthCookieSecurityResolver;
     }
@@ -71,15 +76,15 @@ public class GitHubAuthController {
     @SuppressWarnings("null")
     public ResponseEntity<AuthResponse> githubLogin(
             @Valid @RequestBody GitHubAuthRequest request,
-            @CookieValue(value = "oauth_state_github", required = false) String expectedState,
+            Authentication authentication,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
         try {
             log.info("GitHub OAuth login attempt");
 
-            // Validate state format: must be non-blank, start with "github:" and be long enough
-            // Note: cookie-based validation is skipped because third-party cookies are blocked
-            // cross-domain (Vercel frontend -> Render backend). State format is sufficient guard.
+            // Format check only: the browser that started the flow compares state against
+            // its own stored copy, because third-party cookies are blocked between the
+            // frontend and API domains and the API has nothing to compare against.
             String state = request.getState();
             if (state == null || state.isBlank() || !state.startsWith("github:") || state.length() < 30) {
                 log.warn("GitHub OAuth state validation failed - state malformed or missing, len={}",
@@ -114,6 +119,9 @@ public class GitHubAuthController {
             User user = userRepository.findByGithubId(profile.getId()).orElse(null);
             if (user == null) {
                 user = userRepository.findByEmail(email).orElse(null);
+                if (user != null) {
+                    linkPolicy.requireLinkAllowed(user, user.getGithubId(), "GitHub", authentication);
+                }
             }
 
             if (user == null) {
@@ -147,6 +155,10 @@ public class GitHubAuthController {
                     .token(jwt)
                     .user(userService.toDto(user))
                     .build());
+        } catch (OAuthAccountConflictException ex) {
+            log.warn("GitHub OAuth login refused: account cannot be linked");
+            clearOauthStateCookie(httpRequest, httpResponse, "oauth_state_github");
+            throw ex;
         } catch (Exception ex) {
             log.error("GitHub OAuth login failed");
             // Avoid leaking secrets; provide a generic response

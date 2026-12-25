@@ -23,10 +23,10 @@ public class Task {
     @Column(length = 2000)
     private String description;
 
-    @ManyToOne(optional = false)
+    @ManyToOne(optional = false, fetch = FetchType.LAZY)
     private Project project;
 
-    @ManyToOne
+    @ManyToOne(fetch = FetchType.LAZY)
     private User assignedUser;
 
     @Enumerated(EnumType.STRING)
@@ -34,4 +34,12 @@ public class Task {
     private TaskStatus status;
 
     private LocalDate dueDate;
+
+    /** Set on tasks that come from a Trello card, with the status and text hash the card had at the last sync. */
+    private String trelloCardId;
+
+    @Enumerated(EnumType.STRING)
+    private TaskStatus trelloStatus;
+
+    private String trelloText;
 }

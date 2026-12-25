@@ -10,12 +10,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.bind.annotation.CookieValue;
 
 import com.devpulsex.config.security.JwtUtil;
 import com.devpulsex.dto.auth.AuthResponse;
 import com.devpulsex.dto.trello.TrelloAuthRequest;
-import com.devpulsex.dto.trello.TrelloMemberProfile;
+import com.devpulsex.exception.ResourceNotFoundException;
 import com.devpulsex.model.User;
 import com.devpulsex.repository.UserRepository;
 import com.devpulsex.integration.trello.TrelloClient;
@@ -26,7 +25,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import jakarta.servlet.http.HttpServletResponse;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -53,103 +51,40 @@ public class TrelloAuthController {
         this.tokenEncryptor = tokenEncryptor;
     }
 
+    /**
+     * The state is checked in the browser that started the flow: the frontend is on another domain,
+     * so a cookie set there never reaches this API.
+     */
     @PostMapping("/trello/link")
     @Operation(summary = "Link Trello account to authenticated user (manual token)")
-    public ResponseEntity<AuthResponse> linkTrelloAccount(
-            @Valid @RequestBody TrelloAuthRequest request,
-            Authentication authentication,
-            @CookieValue(value = "trello_state", required = false) String stateCookie,
-            HttpServletResponse response) {
-        try {
-            if (authentication == null || !authentication.isAuthenticated()) {
-                return ResponseEntity.status(401).build();
-            }
+    public ResponseEntity<AuthResponse> linkTrelloAccount(@Valid @RequestBody TrelloAuthRequest request,
+                                                          Authentication authentication) {
+        // Also proves that the token works: a link that cannot read Trello is not stored.
+        JsonNode profile = trelloClient.getMemberProfile(request.getToken());
 
-            // Validate state (cookie is optional for cross-origin; sessionStorage validated client-side)
-            if (request.getState() == null || request.getState().isBlank()) {
-                log.warn("Trello linking state validation failed");
-                return ResponseEntity.badRequest().build();
-            }
-            if (stateCookie != null && !request.getState().equals(stateCookie)) {
-                log.warn("Trello linking state validation failed");
-                return ResponseEntity.badRequest().build();
-            }
+        User user = currentUser(authentication);
+        user.setTrelloId(profile.path("id").asText());
+        user.setTrelloUsername(profile.path("username").asText());
+        user.setTrelloAccessToken(tokenEncryptor.encrypt(request.getToken()));
+        userRepository.save(user);
+        log.info("Trello account linked for user {}", user.getId());
 
-            String userEmail = authentication.getName();
-            log.info("Trello account linking attempt");
-
-            // Fetch Trello member profile (with retry logic)
-            TrelloMemberProfile profile = null;
-            try {
-                JsonNode profileNode = trelloClient.getMemberProfile(request.getToken());
-                profile = toProfile(profileNode);
-            } catch (Exception ex) {
-                log.warn("Trello profile fetch failed");
-                // Don't fail - we can link without fetching profile if API is unreachable
-                // This is important for production where backend may not have direct Trello API access
-                profile = null;
-            }
-
-            // Find the authenticated user
-            User user = userRepository.findByEmail(userEmail)
-                    .orElseThrow(() -> new RuntimeException("User not found: " + userEmail));
-
-            // Update user with Trello OAuth data
-            if (profile != null && profile.getId() != null) {
-                user.setTrelloId(profile.getId());
-                user.setTrelloUsername(profile.getUsername());
-                log.info("Trello account linked");
-            } else {
-                // Fallback: generate pseudo IDs from token hash if profile fetch failed
-                String tokenHash = Integer.toHexString(request.getToken().hashCode());
-                user.setTrelloId("token_" + tokenHash);
-                user.setTrelloUsername("trello_user_" + tokenHash);
-                log.warn("Trello account linked without profile data");
-            }
-            
-            user.setTrelloAccessToken(tokenEncryptor.encrypt(request.getToken()));
-            
-            log.info("Trello account link saved");
-
-            userRepository.save(user);
-
-            // Clear state cookie
-            response.addHeader("Set-Cookie", "trello_state=; Max-Age=0; Path=/; SameSite=None; Secure");
-
-            // Generate new JWT token with updated user info
-            String jwt = jwtUtil.generateToken(user.getEmail(), Map.of("role", user.getRole().name()));
-
-            return ResponseEntity.ok(AuthResponse.builder()
-                    .token(jwt)
-                    .user(userService.toDto(user))
-                    .build());
-
-        } catch (Exception e) {
-            log.error("Trello account linking failed");
-            return ResponseEntity.status(500).body(AuthResponse.builder()
-                    .token(null)
-                    .user(null)
-                    .build());
-        }
+        return ResponseEntity.ok(AuthResponse.builder()
+                .token(jwtUtil.generateToken(user.getEmail(), Map.of("role", user.getRole().name())))
+                .user(userService.toDto(user))
+                .build());
     }
 
     @PostMapping("/trello/unlink")
     @Operation(summary = "Unlink Trello account and revoke token")
     public ResponseEntity<Void> unlinkTrelloAccount(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            return ResponseEntity.status(401).build();
-        }
-
-        String userEmail = authentication.getName();
-        User user = userRepository.findByEmail(userEmail)
-                .orElseThrow(() -> new RuntimeException("User not found: " + userEmail));
-
+        User user = currentUser(authentication);
         if (user.getTrelloAccessToken() != null && !user.getTrelloAccessToken().isBlank()) {
             try {
-                String token = tokenEncryptor.decrypt(user.getTrelloAccessToken());
-                trelloClient.revokeToken(token);
-            } catch (Exception ex) {
-                log.warn("Trello token revoke failed");
+                trelloClient.revokeToken(tokenEncryptor.decrypt(user.getTrelloAccessToken()));
+            } catch (RuntimeException ex) {
+                // The token is forgotten here either way, and expires on Trello by itself.
+                log.warn("Trello token of user {} could not be revoked: {}", user.getId(), ex.getClass().getSimpleName());
             }
         }
 
@@ -157,15 +92,11 @@ public class TrelloAuthController {
         user.setTrelloId(null);
         user.setTrelloUsername(null);
         userRepository.save(user);
-
         return ResponseEntity.noContent().build();
     }
 
-    private TrelloMemberProfile toProfile(com.fasterxml.jackson.databind.JsonNode node) {
-        try {
-            return node == null ? null : new com.fasterxml.jackson.databind.ObjectMapper().treeToValue(node, TrelloMemberProfile.class);
-        } catch (Exception e) {
-            throw new RuntimeException("Failed to parse Trello profile", e);
-        }
+    private User currentUser(Authentication authentication) {
+        return userRepository.findByEmail(authentication.getName())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
     }
 }

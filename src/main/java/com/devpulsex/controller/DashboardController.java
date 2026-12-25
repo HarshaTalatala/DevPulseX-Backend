@@ -9,9 +9,12 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import com.devpulsex.dto.dashboard.DashboardDto;
+import com.devpulsex.dto.dashboard.DeliveryMetricsDto;
 import com.devpulsex.dto.dashboard.ProjectMetricsDto;
 import com.devpulsex.dto.dashboard.UserMetricsDto;
 import com.devpulsex.service.DashboardService;
+import com.devpulsex.service.DeliveryMetricsService;
+import com.devpulsex.service.TrelloService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -24,9 +27,14 @@ public class DashboardController {
     private static final Logger log = LoggerFactory.getLogger(DashboardController.class);
 
     private final DashboardService dashboardService;
+    private final DeliveryMetricsService deliveryMetricsService;
+    private final TrelloService trelloService;
 
-    public DashboardController(DashboardService dashboardService) {
+    public DashboardController(DashboardService dashboardService, DeliveryMetricsService deliveryMetricsService,
+                               TrelloService trelloService) {
         this.dashboardService = dashboardService;
+        this.deliveryMetricsService = deliveryMetricsService;
+        this.trelloService = trelloService;
     }
 
     @GetMapping("/projects")
@@ -34,7 +42,7 @@ public class DashboardController {
     @Operation(summary = "Get project-level metrics")
     public List<ProjectMetricsDto> getProjectMetrics(Authentication authentication) {
         try {
-            List<ProjectMetricsDto> metrics = dashboardService.getAllProjectMetrics();
+            List<ProjectMetricsDto> metrics = dashboardService.getProjectMetrics();
             log.info("Project metrics fetch succeeded");
             return metrics;
         } catch (Exception e) {
@@ -48,7 +56,7 @@ public class DashboardController {
     @Operation(summary = "Get user-level metrics")
     public List<UserMetricsDto> getUserMetrics(Authentication authentication) {
         try {
-            List<UserMetricsDto> metrics = dashboardService.getAllUserMetrics();
+            List<UserMetricsDto> metrics = dashboardService.getUserMetrics();
             log.info("User metrics fetch succeeded");
             return metrics;
         } catch (Exception e) {
@@ -71,10 +79,17 @@ public class DashboardController {
         }
     }
 
+    @GetMapping("/delivery-metrics")
+    @Operation(summary = "Get DORA metrics for one project, or for all visible projects")
+    public DeliveryMetricsDto getDeliveryMetrics(@RequestParam(required = false) Long projectId,
+            @RequestParam(defaultValue = "30") int days) {
+        return deliveryMetricsService.getMetrics(projectId, days);
+    }
+
     @GetMapping("/trello/{projectId}")
     @PreAuthorize("hasRole('ADMIN') or hasRole('MANAGER') or hasRole('DEVELOPER')")
     @Operation(summary = "Get Trello aggregate for a project")
     public Object getTrelloForProject(@PathVariable Long projectId, Authentication authentication) {
-        return dashboardService.getTrelloDashboardForProject(projectId, authentication);
+        return trelloService.getProjectBoard(projectId, authentication);
     }
 }

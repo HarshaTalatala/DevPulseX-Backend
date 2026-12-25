@@ -9,8 +9,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.lang.NonNull;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.ResponseCookie;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -22,11 +22,13 @@ import com.devpulsex.dto.auth.AuthResponse;
 import com.devpulsex.dto.google.GoogleAuthRequest;
 import com.devpulsex.dto.google.GoogleTokenResponse;
 import com.devpulsex.dto.google.GoogleUserProfile;
+import com.devpulsex.exception.OAuthAccountConflictException;
 import com.devpulsex.integration.oauth.OAuthTokenEncryptor;
 import com.devpulsex.model.Role;
 import com.devpulsex.model.User;
 import com.devpulsex.repository.UserRepository;
 import com.devpulsex.service.GoogleOAuthService;
+import com.devpulsex.service.OAuthAccountLinkPolicy;
 import com.devpulsex.service.UserService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -47,6 +49,7 @@ public class GoogleAuthController {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final UserService userService;
+    private final OAuthAccountLinkPolicy linkPolicy;
     private final OAuthTokenEncryptor tokenEncryptor;
     private final OAuthCookieSecurityResolver oauthCookieSecurityResolver;
 
@@ -55,6 +58,7 @@ public class GoogleAuthController {
                                 PasswordEncoder passwordEncoder,
                                 JwtUtil jwtUtil,
                                 UserService userService,
+                                OAuthAccountLinkPolicy linkPolicy,
                                 OAuthTokenEncryptor tokenEncryptor,
                                 OAuthCookieSecurityResolver oauthCookieSecurityResolver) {
         this.oAuthService = oAuthService;
@@ -62,6 +66,7 @@ public class GoogleAuthController {
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.userService = userService;
+        this.linkPolicy = linkPolicy;
         this.tokenEncryptor = tokenEncryptor;
         this.oauthCookieSecurityResolver = oauthCookieSecurityResolver;
     }
@@ -71,15 +76,15 @@ public class GoogleAuthController {
     @SuppressWarnings("null")
     public ResponseEntity<AuthResponse> googleLogin(
             @Valid @RequestBody GoogleAuthRequest request,
-            @CookieValue(value = "oauth_state_google", required = false) String expectedState,
+            Authentication authentication,
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse) {
         try {
             log.info("Google OAuth login attempt");
 
-            // Validate state format: must be non-blank, start with "google:" and be long enough
-            // Note: cookie-based validation is skipped because third-party cookies are blocked
-            // cross-domain (Vercel frontend -> Render backend). State format is sufficient guard.
+            // Format check only: the browser that started the flow compares state against
+            // its own stored copy, because third-party cookies are blocked between the
+            // frontend and API domains and the API has nothing to compare against.
             String state = request.getState();
             if (state == null || state.isBlank() || !state.startsWith("google:") || state.length() < 30) {
                 log.warn("Google OAuth state validation failed - state malformed or missing, len={}",
@@ -114,7 +119,13 @@ public class GoogleAuthController {
             // Try to find existing user by Google ID first, then by email
             User user = userRepository.findByGoogleId(profile.getId()).orElse(null);
             if (user == null) {
+                if (!Boolean.TRUE.equals(profile.getVerifiedEmail())) {
+                    throw new OAuthAccountConflictException("Your Google email address is not verified.");
+                }
                 user = userRepository.findByEmail(email).orElse(null);
+                if (user != null) {
+                    linkPolicy.requireLinkAllowed(user, user.getGoogleId(), "Google", authentication);
+                }
             }
 
             if (user == null) {
@@ -155,6 +166,10 @@ public class GoogleAuthController {
                     .token(jwt)
                     .user(userService.toDto(user))
                     .build());
+        } catch (OAuthAccountConflictException ex) {
+            log.warn("Google OAuth login refused: account cannot be linked");
+            clearOauthStateCookie(httpRequest, httpResponse, "oauth_state_google");
+            throw ex;
         } catch (Exception ex) {
             log.error("Google OAuth login failed");
             clearOauthStateCookie(httpRequest, httpResponse, "oauth_state_google");

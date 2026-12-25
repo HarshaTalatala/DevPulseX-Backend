@@ -1,5 +1,7 @@
 package com.devpulsex.service;
 
+import java.util.List;
+
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -7,9 +9,11 @@ import org.springframework.stereotype.Service;
 
 import com.devpulsex.exception.ResourceNotFoundException;
 import com.devpulsex.model.Project;
+import com.devpulsex.model.Role;
 import com.devpulsex.model.Team;
 import com.devpulsex.model.User;
 import com.devpulsex.repository.ProjectRepository;
+import com.devpulsex.repository.ProjectRepository.ProjectRef;
 import com.devpulsex.repository.TeamRepository;
 import com.devpulsex.repository.UserRepository;
 
@@ -41,6 +45,14 @@ public class AuthorizationScopeService {
         return user.getRole() != null && user.getRole().name().equals("ADMIN");
     }
 
+    public List<Long> visibleProjectIds() {
+        User user = getCurrentUser();
+        List<ProjectRef> refs = isAdmin(user)
+                ? projectRepository.findAllRefs()
+                : projectRepository.findRefsVisibleTo(user.getId());
+        return refs.stream().map(ProjectRef::id).toList();
+    }
+
     public boolean hasTeamAccess(Team team) {
         User currentUser = getCurrentUser();
         if (isAdmin(currentUser)) {
@@ -50,6 +62,22 @@ public class AuthorizationScopeService {
             return false;
         }
         return teamRepository.existsByIdAndMembers_Id(team.getId(), currentUser.getId());
+    }
+
+    /** Checks membership in the database, so it is safe on a detached team. */
+    public boolean isTeamMember(Team team, User user) {
+        return teamRepository.existsByIdAndMembers_Id(team.getId(), user.getId());
+    }
+
+    /** Admins and managers see everyone; developers see themselves and their teammates. */
+    public void requireUserAccess(Long userId) {
+        User currentUser = getCurrentUser();
+        if (isAdmin(currentUser) || currentUser.getRole() == Role.MANAGER || currentUser.getId().equals(userId)) {
+            return;
+        }
+        if (!teamRepository.shareTeam(currentUser.getId(), userId)) {
+            throw new AccessDeniedException("You do not have access to this user");
+        }
     }
 
     public boolean hasProjectAccess(Project project) {

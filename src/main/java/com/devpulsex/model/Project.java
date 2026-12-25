@@ -1,11 +1,13 @@
 package com.devpulsex.model;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
@@ -33,7 +35,7 @@ public class Project {
     @Column(nullable = false, unique = true)
     private String name;
 
-    @ManyToOne(optional = false)
+    @ManyToOne(optional = false, fetch = FetchType.LAZY)
     private Team team;
 
     @OneToMany(mappedBy = "project", cascade = CascadeType.ALL, orphanRemoval = true)
@@ -55,4 +57,16 @@ public class Project {
 
     // Optional Trello board link for integration
     private String trelloBoardId;
+
+    /** "owner/name" of the GitHub repository that sends webhooks for this project. */
+    private String githubRepo;
+
+    /** Encrypted at rest via OAuthTokenEncryptor. */
+    @Column(length = 512)
+    private String webhookSecret;
+
+    /** GitHub environment that counts as production; null means any environment named like "production". */
+    private String productionEnvironment;
+
+    private Instant lastWebhookAt;
 }
